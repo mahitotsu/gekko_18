@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "開発者ごとの EC2 の中（Box の内と外）",
-  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は Strands Box の中で動き、EFS の作業領域だけを読み書きする。Box の外向きの代理は、開発者と別の OS ユーザーで動き、Gateway への要求にだけ Gateway 用のトークンを付ける。rootless Docker は Box の外にあり、開発者だけが使う。",
+  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は Strands Box の中で動き、EFS の作業領域だけを読み書きする。Box の外向きの代理は開発者のユーザーで動き、要求を host.box.internal のトークンの代理に届ける。トークンの代理は開発者と別の OS ユーザーで動き、Gateway への要求にトークンを付ける。rootless Docker は Box の外にあり、開発者だけが使う。",
   "nodes": [
     {
       "id": "cf",
@@ -47,12 +47,21 @@
       "col": 0,
       "lines": [
         "Box の外向きの代理",
+        "開発者のユーザーで動く"
+      ]
+    },
+    {
+      "id": "tproxy",
+      "row": 4,
+      "col": 0,
+      "lines": [
+        "トークンの代理",
         "別ユーザーでトークンを持つ"
       ]
     },
     {
       "id": "gw",
-      "row": 4,
+      "row": 5,
       "col": 0,
       "lines": [
         "AgentCore Gateway",
@@ -68,7 +77,8 @@
         "ide",
         "ai",
         "docker",
-        "egress"
+        "egress",
+        "tproxy"
       ]
     },
     {
@@ -101,6 +111,11 @@
     },
     {
       "from": "egress",
+      "to": "tproxy",
+      "label": "host.box.internal に届ける"
+    },
+    {
+      "from": "tproxy",
       "to": "gw",
       "label": "トークンを付けて送る"
     }
