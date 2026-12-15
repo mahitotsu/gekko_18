@@ -1,0 +1,13 @@
+# Box のプロファイル（root の持ち物。開発者は書き換えられない。C20）。`ai` コマンドが `box run` に渡す。
+# Claude Code は Anthropic 形式で、host.box.internal のトークンの代理を呼ぶ。接続先は
+# /etc/claude-code/managed-settings.json と managed-mcp.json にある。
+packs = ["@box/claude", "@box/git", "@box/node"]
+policies = ["policy.dw"]
+
+[profile]
+name = "gekko-claude"
+
+[options]
+claude.host = "anthropic"
+claude.import-mcp = false
+claude.import-hooks = false

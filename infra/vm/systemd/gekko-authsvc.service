@@ -1,0 +1,8 @@
+[Unit]
+Description=gekko18 auth service (sign-in and owner check)
+After=network-online.target
+[Service]
+ExecStart=/usr/bin/python3 /opt/gekko/vm/authsvc.py
+Restart=always
+[Install]
+WantedBy=multi-user.target
