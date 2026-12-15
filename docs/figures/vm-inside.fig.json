@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "開発者ごとの EC2 の中（Box の内と外）",
-  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は Strands Box の中で動き、EFS の作業領域だけを読み書きする。Box の外向きの代理は開発者のユーザーで動き、要求を host.box.internal のトークンの代理に届ける。トークンの代理は開発者と別の OS ユーザーで動き、Gateway への要求にトークンを付ける。rootless Docker は Box の外にあり、開発者だけが使う。",
+  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は Strands Box の中で動き、EFS の作業領域だけを読み書きする。Box の出口プロキシは開発者のユーザーで動き、要求を host.box.internal で待つトークンの代理に届ける。トークンの代理は開発者と別の OS ユーザー（tokenproxy）で動き、Gateway への要求にトークンを付ける。rootless Docker は Box の外にあり、開発者だけが使う。",
   "nodes": [
     {
       "id": "cf",
@@ -18,7 +18,7 @@
       "col": 0,
       "lines": [
         "認証プロキシと code-server",
-        "root が置き、開発者は sudo なし"
+        "認証プロキシは root、code-server は開発者で動く"
       ],
       "colSpan": 2
     },
@@ -46,7 +46,7 @@
       "row": 3,
       "col": 0,
       "lines": [
-        "Box の外向きの代理",
+        "Box の出口プロキシ",
         "開発者のユーザーで動く"
       ]
     },
@@ -56,7 +56,7 @@
       "col": 0,
       "lines": [
         "トークンの代理",
-        "別ユーザーでトークンを持つ"
+        "tokenproxy ユーザーでトークンを持つ"
       ]
     },
     {
@@ -130,5 +130,5 @@
       "name": "AI の唯一の出口"
     }
   ],
-  "note": "Box の中から、Docker のソケット、IMDS、~/.aws、~/.ssh は見えない。トークンは代理のユーザーだけが持つ。"
+  "note": "Box の中から、Docker のソケット、IMDS、~/.aws、~/.ssh は見えない。トークンは tokenproxy ユーザーだけが持つ。"
 }
