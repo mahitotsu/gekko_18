@@ -1,0 +1,190 @@
+{
+  "kind": "grid",
+  "title": "隔離開発環境の全体構成（PoC）",
+  "desc": "開発者は CloudFront を通して自分の EC2 の code-server を開く。EC2 には NAT がなく、AI は VPC endpoint を通る推論用と MCP 用の 2 つの AgentCore Gateway にしか出られない。推論用 Gateway は Bedrock を呼び、失敗したら Bedrock の別のモデルに切り替える。MCP 用 Gateway は AgentCore Identity から上流の資格情報を取り、MCP サーバーを呼ぶ。3LO では、外部 SaaS で同意した後に開発者のブラウザが同意の戻り先に来て、同意を本人に結び付ける。",
+  "nodes": [
+    {
+      "id": "dev",
+      "row": 0,
+      "col": 1,
+      "lines": [
+        "開発者",
+        "手元のブラウザ"
+      ],
+      "shape": "actor"
+    },
+    {
+      "id": "cognito",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "Cognito",
+        "利用者 ID の正本"
+      ]
+    },
+    {
+      "id": "cf",
+      "row": 1,
+      "col": 1,
+      "lines": [
+        "CloudFront",
+        "VPC origin"
+      ]
+    },
+    {
+      "id": "model",
+      "row": 1,
+      "col": 3,
+      "lines": [
+        "Bedrock",
+        "モデル"
+      ]
+    },
+    {
+      "id": "vm",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "開発者ごとの EC2",
+        "中の構成は次の図"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "infgw",
+      "row": 2,
+      "col": 3,
+      "lines": [
+        "推論用 Gateway",
+        "フォールバックつき"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "efs",
+      "row": 2,
+      "col": 0,
+      "lines": [
+        "EFS",
+        "作業を残す領域"
+      ],
+      "shape": "store"
+    },
+    {
+      "id": "mcpgw",
+      "row": 3,
+      "col": 2,
+      "lines": [
+        "MCP 用 Gateway",
+        "Cedar で既定拒否"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "tools",
+      "row": 5,
+      "col": 3,
+      "lines": [
+        "MCP サーバー",
+        "自社と外部 SaaS"
+      ]
+    },
+    {
+      "id": "identity",
+      "row": 4,
+      "col": 2,
+      "lines": [
+        "AgentCore Identity",
+        "上流の資格情報"
+      ]
+    },
+    {
+      "id": "consent",
+      "row": 5,
+      "col": 2,
+      "lines": [
+        "同意の戻り先",
+        "3LO の同意後にブラウザが来る"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "label": "開発 VPC（NAT なし）",
+      "nodes": [
+        "vm",
+        "efs"
+      ]
+    },
+    {
+      "label": "AgentCore",
+      "nodes": [
+        "infgw",
+        "mcpgw",
+        "identity"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "dev",
+      "to": "cf",
+      "label": "IDE を開く"
+    },
+    {
+      "from": "dev",
+      "to": "cognito",
+      "label": "サインインする"
+    },
+    {
+      "from": "cf",
+      "to": "vm",
+      "label": "VM に届ける"
+    },
+    {
+      "from": "vm",
+      "to": "efs"
+    },
+    {
+      "from": "vm",
+      "to": "infgw",
+      "label": "推論を頼む"
+    },
+    {
+      "from": "vm",
+      "to": "mcpgw",
+      "label": "ツールを呼ぶ"
+    },
+    {
+      "from": "infgw",
+      "to": "model",
+      "label": "Gateway の権限で呼ぶ"
+    },
+    {
+      "from": "mcpgw",
+      "to": "identity",
+      "label": "資格情報を取る"
+    },
+    {
+      "from": "mcpgw",
+      "to": "tools",
+      "label": "主体を付けて呼ぶ"
+    },
+    {
+      "from": "consent",
+      "to": "identity",
+      "label": "同意を本人に結び付ける"
+    }
+  ],
+  "legend": [
+    {
+      "cls": "k1",
+      "name": "AI が動く場所"
+    },
+    {
+      "cls": "k2",
+      "name": "AI の唯一の出口"
+    }
+  ],
+  "note": "矢印は要求の向き。Gateway は、VPC endpoint を通らない呼び出しを拒否する。"
+}

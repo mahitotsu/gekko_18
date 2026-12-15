@@ -1,0 +1,119 @@
+{
+  "kind": "grid",
+  "title": "開発者ごとの EC2 の中（Box の内と外）",
+  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は Strands Box の中で動き、EFS の作業領域だけを読み書きする。Box の外向きの代理は、開発者と別の OS ユーザーで動き、Gateway への要求にだけ Gateway 用のトークンを付ける。rootless Docker は Box の外にあり、開発者だけが使う。",
+  "nodes": [
+    {
+      "id": "cf",
+      "row": 0,
+      "col": 0,
+      "lines": [
+        "CloudFront",
+        "VPC origin"
+      ]
+    },
+    {
+      "id": "ide",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "認証プロキシと code-server",
+        "root が置き、開発者は sudo なし"
+      ],
+      "colSpan": 2
+    },
+    {
+      "id": "ai",
+      "row": 2,
+      "col": 0,
+      "lines": [
+        "Claude Code",
+        "EFS の作業領域だけ読み書きする"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "docker",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "rootless Docker",
+        "開発者だけが使う"
+      ]
+    },
+    {
+      "id": "egress",
+      "row": 3,
+      "col": 0,
+      "lines": [
+        "Box の外向きの代理",
+        "別ユーザーでトークンを持つ"
+      ]
+    },
+    {
+      "id": "gw",
+      "row": 4,
+      "col": 0,
+      "lines": [
+        "AgentCore Gateway",
+        "推論用と MCP 用"
+      ],
+      "cls": "k2"
+    }
+  ],
+  "groups": [
+    {
+      "label": "開発者ごとの EC2",
+      "nodes": [
+        "ide",
+        "ai",
+        "docker",
+        "egress"
+      ]
+    },
+    {
+      "label": "Strands Box",
+      "nodes": [
+        "ai"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "cf",
+      "to": "ide",
+      "label": "認証して届ける"
+    },
+    {
+      "from": "ide",
+      "to": "ai",
+      "label": "端末で起動する"
+    },
+    {
+      "from": "ide",
+      "to": "docker",
+      "label": "端末から使う"
+    },
+    {
+      "from": "ai",
+      "to": "egress",
+      "label": "外へ要求を出す"
+    },
+    {
+      "from": "egress",
+      "to": "gw",
+      "label": "トークンを付けて送る"
+    }
+  ],
+  "legend": [
+    {
+      "cls": "k1",
+      "name": "AI が動く場所"
+    },
+    {
+      "cls": "k2",
+      "name": "AI の唯一の出口"
+    }
+  ],
+  "note": "Box の中から、Docker のソケット、IMDS、~/.aws、~/.ssh は見えない。トークンは代理のユーザーだけが持つ。"
+}
