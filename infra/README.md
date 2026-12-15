@@ -5,7 +5,7 @@
 ## 要旨
 - **作るもの:** VPC、Cognito、Lambda、2 つの AgentCore Gateway、開発者ごとの VM を、5 種類のスタックで作る（[1. 構成](#1-スタックは-5-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network を先にデプロイし、ソフトを S3 に上げてから、残りをデプロイする。最後に検証用の利用者を作る（[2. 作る](#2-network-を先に作りソフトを上げてから残りを作る)）。
-- **費用:** 時間で課金される資源は、1 時間あたり約 0.18 ドル（推定）。使わない日は VM を止めるか、スタックを消す（[4. 費用](#4-時間で課金されるのは-vm-と-interface-endpoint)）。
+- **費用:** 時間で課金される資源は、1 時間あたり約 0.10 ドル（推定）で、半分以上が interface endpoint。使わない日はスタックを消す（[4. 費用](#4-時間で課金される額の大半は-interface-endpoint)）。
 - **設計書との違い:** 検証を安く速く回すため、MFA と一部の endpoint を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
 
 ## 1. スタックは 5 種類で、DevEnv は開発者ごとに 1 つできる
@@ -60,17 +60,17 @@ sudo -u dev cat /etc/tokenproxy/tokens.json   # 失敗する（トークンは t
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンの代理が、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
-## 4. 時間で課金されるのは VM と interface endpoint
-次の表は、2026-12-16 に Pricing API で引いた東京の単価からの推定である。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
+## 4. 時間で課金される額の大半は interface endpoint
+次の表は、2026-12-16 に Pricing API とスポット価格の履歴で引いた、東京の単価からの推定である。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
-| EC2 t3a.medium | 2 | 0.098 ドル |
+| EC2 t3a.small（スポット） | 2 | 0.019 ドル（変動する） |
 | interface endpoint | 5 | 0.070 ドル |
 | EBS gp3 30 GB | 2 | 0.008 ドル |
-| 合計 | | 約 0.18 ドル（1 日約 4.2 ドル） |
+| 合計 | | 約 0.10 ドル（1 日約 2.3 ドル） |
 
-ほかに、Secrets Manager のシークレット（約 6 個）が、1 個あたり月 0.40 ドルかかる。VM を止めると EC2 の分が止まり、endpoint の分は残る。
+ほかに、Secrets Manager のシークレット（約 6 個）が、1 個あたり月 0.40 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
 
 消すときは、次を実行する。S3 と EFS と Cognito は、スタックと一緒に中身ごと消える。
 
@@ -98,4 +98,5 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作り、`client_id` と `client_secret` を JSON で持つシークレットを Secrets Manager に置く。その名前を `gekko:githubSecretName` に入れてデプロイし、出力 `GithubCallbackUrl` を OAuth アプリのコールバック URL に登録する。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `artifacts/` にソフトがないと、`bootstrap.sh` は 10 分待って失敗する。`stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
+- **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
 - **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、資格情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。

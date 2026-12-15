@@ -19,6 +19,10 @@ export interface PocConfig {
   /** GitHub の OAuth アプリの Secrets Manager の名前。空なら 3LO を作らない。 */
   readonly githubSecretName: string;
   readonly githubTools: string[];
+  /** VM のインスタンスタイプ。 */
+  readonly instanceType: string;
+  /** VM をスポット（1 回限り、回収されたら終了）で起動するか。 */
+  readonly spot: boolean;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -39,6 +43,8 @@ export function readConfig(app: App): PocConfig {
     blockedSub: get('blockedSub'),
     githubSecretName: get('githubSecretName'),
     githubTools: list(get('githubTools', 'get_me')),
+    instanceType: get('instanceType', 't3a.small'),
+    spot: get('spot', 'true') !== 'false',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

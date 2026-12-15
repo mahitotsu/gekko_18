@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """
-from __future__ import annotations
 トークンの代理（設計書 4-12、5 章）。開発者と別の OS ユーザー tokenproxy で動く。
 
 - 127.0.0.1:4259 → 推論用 Gateway の /inference（Claude Code の ANTHROPIC_BASE_URL）
@@ -11,6 +10,7 @@ Box の中からは host.box.internal:4259/4260 で届く。
 期限の 2 分前にリフレッシュトークンで取り直し、取り直したトークンはメモリーにだけ持つ（C17）。
 開発者がサインインし直して tokens.json が変わったら、読み直す。応答はストリームのまま返す（SSE）。
 """
+from __future__ import annotations
 import base64
 import http.client
 import http.server

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """
-from __future__ import annotations
 認証プロキシの認証サービス（root で動き、127.0.0.1:9000 だけで待つ）。nginx の auth_request から呼ばれる。
 
 - /_auth/login     Cognito の Managed Login へ送る（認可コードフロー）
@@ -11,6 +10,7 @@ from __future__ import annotations
 
 設定は /etc/gekko/authsvc.json（root 600）。トークンもクライアントの秘密もログに出さない。
 """
+from __future__ import annotations
 import base64
 import http.server
 import json

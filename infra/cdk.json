@@ -11,6 +11,8 @@
     "gekko:blockedSub": "",
     "gekko:githubSecretName": "",
     "gekko:githubTools": "get_me",
+    "gekko:instanceType": "t3a.small",
+    "gekko:spot": "true",
     "@aws-cdk/core:defaultCrossStackReferences": "strong"
   }
 }

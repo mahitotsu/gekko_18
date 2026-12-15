@@ -43,18 +43,29 @@ export class DevEnvStack extends Stack {
     const instance = new ec2.Instance(this, 'Vm', {
       vpc: network.vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
-      instanceType: new ec2.InstanceType('t3a.medium'),
+      instanceType: new ec2.InstanceType(cfg.instanceType),
       machineImage: ec2.MachineImage.latestAmazonLinux2023(),
       role: base.role,
       securityGroup: sg,
-      requireImdsv2: true,
       blockDevices: [{ deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(30, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3 }) }],
       userDataCausesReplacement: true,
     });
-    // ホップ数 1: コンテナから IMDS に届かない
+    // IMDSv2 を必須にし、ホップ数 1 でコンテナから IMDS に届かないようにする（起動テンプレートを使うので CDK の requireImdsv2 は使わない）
     (instance.node.defaultChild as ec2.CfnInstance).addPropertyOverride('MetadataOptions', {
       HttpTokens: 'required', HttpPutResponseHopLimit: 1, HttpEndpoint: 'enabled',
     });
+    const cfnVm = instance.node.defaultChild as ec2.CfnInstance;
+    // 高負荷が続いたときの追加課金を避ける（unlimited にしない）
+    cfnVm.creditSpecification = { cpuCredits: 'standard' };
+    if (cfg.spot) {
+      // 1 回限りのスポット。persistent にすると、インスタンスを終了したときに要求が開き直り、
+      // CloudFormation の管理外のインスタンスが起動する（cdk destroy や置き換えのたび）。
+      // 回収されたら終了する。作業領域は EFS に残り、このスタックを作り直せば戻る。
+      const lt = new ec2.LaunchTemplate(this, 'Spot', {
+        spotOptions: { requestType: ec2.SpotRequestType.ONE_TIME, interruptionBehavior: ec2.SpotInstanceInterruption.TERMINATE },
+      });
+      cfnVm.launchTemplate = { launchTemplateId: lt.launchTemplateId, version: lt.latestVersionNumber };
+    }
     Tags.of(instance).add('Owner', user);
     Tags.of(instance).add('Name', `${cfg.prefix}-${user}`);
     instance.userData.addCommands(

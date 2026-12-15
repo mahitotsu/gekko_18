@@ -7,16 +7,25 @@ VM=/opt/gekko/vm
 export AWS_DEFAULT_REGION=$GEKKO_REGION
 
 retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
+# 設定のパラメーターと VM の読み取り権限は、同じスタックの CloudFront（約 15 分）の後にできる。VM はその前に起動するので、長く待つ
+wait_long() { for i in $(seq 1 270); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
 # ---- 設定（devenv と gateway のスタックが SSM に置く）
-CONF=$(retry param "$GEKKO_PARAM")
+CONF=$(wait_long param "$GEKKO_PARAM")
 INFERENCE_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/inference-url")
 MCP_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/mcp-url")
 c() { echo "$CONF" | json "$1"; }
-SECRET_JSON=$(retry aws secretsmanager get-secret-value --secret-id "$(c client_secret_arn)" --query SecretString --output text)
+SECRET_JSON=$(wait_long aws secretsmanager get-secret-value --secret-id "$(c client_secret_arn)" --query SecretString --output text)
 CLIENT_SECRET=$(echo "$SECRET_JSON" | json client_secret)
+
+# ---- スワップ 2 GB（t3a.small はメモリ 2 GB。code-server、Claude Code、Docker を同時に動かすため）
+if [ ! -f /swapfile ]; then
+  dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none && chmod 600 /swapfile && mkswap /swapfile
+  echo '/swapfile none swap defaults 0 0' >> /etc/fstab
+fi
+swapon -a
 
 # ---- パッケージ（AL2023 のリポジトリは S3 にあり、ゲートウェイ型の endpoint で届く）
 dnf install -y nginx amazon-efs-utils nodejs22 git iptables-nft shadow-utils fuse-overlayfs slirp4netns || \
@@ -49,6 +58,8 @@ ln -sfn /opt/box/packages /home/dev/.strands/box/packages
 fetch docker.tgz && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1
 fetch docker-rootless-extras.tgz && tar -xzf /tmp/docker-rootless-extras.tgz -C /usr/local/bin --strip-components=1
 chown -R root:root /opt/code-server /opt/claude-code /opt/box
+# Box のインストーラーは packages を 700 で作る。dev が実行できるよう、読み取りと実行だけを開ける
+chmod -R go+rX,go-w /opt/box
 echo 'export PATH=/opt/claude-code/bin:$PATH' > /etc/profile.d/gekko.sh
 
 # ---- 管理者の持ち物（C20）: Box のプロファイル、Claude Code の接続先、Git フックの置き場所
@@ -79,7 +90,9 @@ umask 022
 chown root:tokenproxy /etc/tokenproxy/client.json && chmod 640 /etc/tokenproxy/client.json
 chown root:root /etc/gekko/authsvc.json && chmod 600 /etc/gekko/authsvc.json
 
-# ---- サービス
+# ---- サービス（/opt/gekko は 700 なので、サービスのスクリプトは誰でも読める場所に置く）
+install -d -m 755 /usr/local/lib/gekko
+install -m 644 $VM/authsvc.py $VM/tokenproxy.py /usr/local/lib/gekko/
 install -m 644 $VM/nginx.conf /etc/nginx/nginx.conf
 install -m 644 $VM/systemd/*.service /etc/systemd/system/
 systemctl daemon-reload

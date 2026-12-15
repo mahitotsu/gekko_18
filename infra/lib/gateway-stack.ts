@@ -48,6 +48,13 @@ export class GatewayStack extends Stack {
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
       resources: ['arn:aws:bedrock:*::foundation-model/*', `arn:aws:bedrock:*:${this.account}:inference-profile/*`],
     }));
+    // inference target は、作成時に提供者のモデルを一覧する（失敗するとターゲットが FAILED になる）
+    role.addToPolicy(new iam.PolicyStatement({
+      sid: 'DiscoverBedrockModels',
+      // 一覧に使う API が文書にないので、読み取りをまとめて許す（ListProvisionedModelThroughputs なども呼ぶ）
+      actions: ['bedrock:List*', 'bedrock:Get*'],
+      resources: ['*'],
+    }));
     role.addToPolicy(new iam.PolicyStatement({
       sid: 'OutboundCredentials',
       actions: [
@@ -188,13 +195,16 @@ export class GatewayStack extends Stack {
         inputConfiguration: { passRequestHeaders: true },
       }],
     });
+    // Gateway は作成時にロールの権限（GetPolicyEngine、インターセプターの呼び出し）を確かめる。
+    // L1 はロール本体にしか依存しないので、ロールのポリシー（DefaultPolicy）の後に作らせる。
+    for (const g of [inference, mcp]) g.node.addDependency(role);
     const whoamiTarget = (name: string, oauth: agentcore.CfnGatewayTarget.OAuthCredentialProviderProperty) =>
       new agentcore.CfnGatewayTarget(this, name, {
         gatewayIdentifier: mcp.attrGatewayIdentifier,
         name,
         targetConfiguration: { mcp: { mcpServer: {
           endpoint: tools.whoamiUrl,
-          mcpToolSchema: { inlinePayload: JSON.stringify(WHOAMI_TOOLS) },
+          mcpToolSchema: { inlinePayload: JSON.stringify({ tools: WHOAMI_TOOLS }) },
         } } },
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: oauth } }],
       });
@@ -243,8 +253,8 @@ export class GatewayStack extends Stack {
         name: 'github',
         targetConfiguration: { mcp: { mcpServer: {
           endpoint: 'https://api.githubcopilot.com/mcp/',
-          mcpToolSchema: { inlinePayload: JSON.stringify(cfg.githubTools.map((name) => ({
-            name, description: `GitHub ${name}`, inputSchema: { type: 'object' } }))) },
+          mcpToolSchema: { inlinePayload: JSON.stringify({ tools: cfg.githubTools.map((name) => ({
+            name, description: `GitHub ${name}`, inputSchema: { type: 'object' } })) }) },
         } } },
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: {
           providerArn: ghProvider.attrCredentialProviderArn,
@@ -257,11 +267,15 @@ export class GatewayStack extends Stack {
       new CfnOutput(this, 'GithubCallbackUrl', { value: ghProvider.attrCallbackUrl, description: 'GitHub の OAuth アプリに登録する callback URL' });
     }
 
+    // 作成時の Cedar の解析は、条件のない permit（Overly Permissive）と、必ず拒否する forbid（Overly Restrictive）を
+    // 誤りとして拒む。この 2 つは意図どおりなので、解析の指摘を無視する。条件付きの permit は解析を残す。
+    const unconditional = new Set(['permit_whoami', 'forbid_danger', 'permit_github']);
     for (const [name, statement] of Object.entries(policies)) {
       const p = new agentcore.CfnPolicy(this, `Policy_${name}`, {
         policyEngineId: engine.attrPolicyEngineId,
         name,
         definition: { cedar: { statement } },
+        validationMode: unconditional.has(name) ? 'IGNORE_ALL_FINDINGS' : 'FAIL_ON_ANY_FINDINGS',
       });
       targets.forEach((t) => p.addResourceDependency(t));
     }
