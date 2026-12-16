@@ -17,8 +17,8 @@
 |---|---|
 | Gekko18Network | VPC（1 AZ、分離サブネット）、VPC endpoint、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント |
-| Gekko18Tools | whoami（MCP サーバー）、要求インターセプター、同意の戻り先（GitHub を使うときだけ）の Lambda |
-| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット、フォールバックのルール、レート制限、Cedar のポリシー、資格情報の provider |
+| Gekko18Tools | whoami（MCP サーバー）、リクエストインターセプター、コールバック（GitHub を使うときだけ）の Lambda |
+| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット、フォールバックのルール、レート制限、Cedar のポリシー、認証情報プロバイダー |
 | Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、CloudFront（VPC origin）、利用者の web クライアント、VM が読む設定（SSM パラメーター） |
 
 VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の `vm/` に上がる。VM は起動時に `vm/bootstrap.sh` を動かし、S3 の `artifacts/` からソフトを入れる。
@@ -26,7 +26,7 @@ VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の 
 ## 2. Network を先に作り、ソフトを上げてから残りを作る
 前提は次のとおり。
 - Node.js 22 以上と npm、AWS CLI v2、Linux x86_64 の手元（Box と Claude Code を、VM と同じ種類のバイナリで取るため）。
-- 東京リージョンへの管理者相当の資格情報。
+- 東京リージョンへの管理者相当の認証情報。
 - Bedrock で、`cdk.json` の `gekko:primaryModel` と `gekko:fallbackModel` が呼べること（[6. つまずきやすい点](#6-つまずきやすい点)）。
 
 ```sh
@@ -60,7 +60,7 @@ sudo -u dev cat /etc/tokenproxy/tokens.json   # 失敗する（トークンは t
 3. code-server の端末で `ai` を実行すると、Box の中で Claude Code が起動し、質問に 1 回答える。
 4. Claude Code の `/mcp` で、`gekko` のツールに `whoami-obo___whoami` などが出る。`whoami-obo___whoami` を呼ぶと、応答の `claims.sub` に dev-a の `sub` が入る。
 
-推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンの代理が、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
+推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
 ## 4. 時間で課金される額の大半は interface endpoint
 次の表は、2026-12-16 に Pricing API とスポット価格の履歴で引いた、東京の単価からの推定である。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
@@ -101,4 +101,4 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `artifacts/` にソフトがないと、`bootstrap.sh` は 10 分待って失敗する。`stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
-- **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、資格情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。
+- **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、認証情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。
