@@ -1,4 +1,0 @@
-#!/bin/bash
-# 開発者が Claude Code を Box の中で起動する。作業領域で実行する。
-cd /home/dev/work 2>/dev/null || true
-exec /usr/local/bin/box run /etc/gekko/box/profile.toml "$@"

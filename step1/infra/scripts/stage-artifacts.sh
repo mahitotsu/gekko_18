@@ -1,15 +1,14 @@
 #!/bin/bash
 # VM に入れるソフトを手元で取り、版を固定して S3 のソフト置き場（artifacts/）に上げる。
-# VM はインターネットに出られないので、起動時に vm/bootstrap.sh がここから取る。
+# VM は起動時に vm/bootstrap.sh がここから取る。版を固定し、取得元のサイトに起動のたびに頼らないため。
 # 使い方: scripts/stage-artifacts.sh [バケット名]
 #   バケット名を省くと、Gekko18Network の出力 ArtifactBucketName を使う。
 #   STAGE_ONLY=1 のときは、infra/.staging に作るだけで上げない。
-#   TEST_IMAGE=<イメージ名> を付けると、docker save した tar も上げる（C14 用。ECR は置いていない）。
+#   TEST_IMAGE=<イメージ名> を付けると、docker save した tar も上げる（C32 用。ECR は置いていない）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CODE_SERVER_VERSION=4.150.0
-BOX_VERSION=0.4.1
 DOCKER_VERSION=29.10.2
 CLAUDE_CODE_VERSION=2.1.347
 
@@ -25,16 +24,6 @@ echo "Docker $DOCKER_VERSION（静的バイナリと rootless の追加分）"
 curl -fsSL -o "$OUT/docker.tgz" "https://download.docker.com/linux/static/stable/x86_64/docker-$DOCKER_VERSION.tgz"
 curl -fsSL -o "$OUT/docker-rootless-extras.tgz" \
   "https://download.docker.com/linux/static/stable/x86_64/docker-rootless-extras-$DOCKER_VERSION.tgz"
-
-echo "Box $BOX_VERSION（公式のインストーラーで署名を確かめて入れ、packages を固める）"
-[ "$(uname -sm)" = "Linux x86_64" ] || { echo "Box は Linux x86_64 の手元で取る" >&2; exit 1; }
-curl -fsSL -o "$W/box-install.sh" https://raw.githubusercontent.com/strands-agents/box/v$BOX_VERSION/install.sh
-mkdir -p "$W/boxhome"
-HOME=$W/boxhome BOX_NO_MODIFY_PATH=1 BOX_VERSION=$BOX_VERSION sh "$W/box-install.sh"
-PKG=$W/boxhome/.strands/box/packages
-case "$(readlink "$PKG/current")" in /*) echo "current のリンクが絶対パス" >&2; exit 1 ;; esac
-"$PKG/current/box" --version
-tar -czf "$OUT/box-packages.tar.gz" -C "$W/boxhome/.strands/box" packages
 
 echo "Claude Code $CLAUDE_CODE_VERSION"
 npm install -g --prefix "$W/claude" --no-fund --no-audit "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null

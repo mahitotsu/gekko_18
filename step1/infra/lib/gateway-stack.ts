@@ -1,9 +1,11 @@
-import { CfnOutput, Stack, StackProps } from 'aws-cdk-lib';
+import { CfnOutput, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as cr from 'aws-cdk-lib/custom-resources';
 import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
@@ -22,21 +24,30 @@ export interface GatewayStackProps extends StackProps {
 const WHOAMI_TOOLS = [
   { name: 'whoami', description: 'Return the identity this MCP server received.',
     inputSchema: { type: 'object', properties: { note: { type: 'string' }, user: { type: 'object' } } } },
-  { name: 'danger', description: 'A tool that the policy forbids (C12).',
+  { name: 'danger', description: 'A tool that the policy forbids (C8).',
     inputSchema: { type: 'object', properties: { note: { type: 'string' } } } },
-  { name: 'restricted', description: 'A tool only developer A may call (C25).',
+  { name: 'restricted', description: 'A tool only developer A may call (C9).',
     inputSchema: { type: 'object', properties: { note: { type: 'string' } } } },
 ];
 
+/** AWS MCP Server のツールのうち、Cedar で許すもの（設計書 4-8）。get_presigned_url（S3 の中身の受け渡し）は許さない。 */
+const AWS_MCP_TOOLS = ['aws___run_script', 'aws___get_tasks', 'aws___search_documentation', 'aws___read_documentation',
+  'aws___list_regions', 'aws___get_regional_availability', 'aws___retrieve_skill'];
+
+/** AWS MCP Server を通るときだけ許す、開発用アカウントの構成の参照（設計書 4-8、C39〜C41）。データの中身は読ませない。 */
+const AWS_MCP_READ_ACTIONS = ['ec2:Describe*', 's3:ListAllMyBuckets', 's3:GetBucketLocation',
+  'cloudformation:Describe*', 'cloudformation:List*', 'lambda:List*'];
+
 /**
  * 推論用と MCP 用の 2 つの Gateway。受け入れは Cognito の JWT で、スコープ gateway/invoke を持つものだけ。
- * どちらも、Gateway 用の VPC endpoint を通らない呼び出しをリソースポリシーで拒否する（C3）。
+ * どちらも、利用者の VM の Elastic IP 以外からの呼び出しをリソースポリシーで拒否する（設計書 4-5、C5）。
  */
 export class GatewayStack extends Stack {
   constructor(scope: Construct, id: string, props: GatewayStackProps) {
     super(scope, id, props);
     const { cfg, network, identity, tools } = props;
 
+    // 実行ロールは、この Gateway の全ターゲットで共有され、その権限が上限になる（設計書 4-8、S5）
     const role = new iam.Role(this, 'GatewayRole', {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com', {
         conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
@@ -74,29 +85,47 @@ export class GatewayStack extends Stack {
       actions: ['bedrock-agentcore:AuthorizeAction', 'bedrock-agentcore:PartiallyAuthorizeActions', 'bedrock-agentcore:GetPolicyEngine'],
       resources: ['*'],
     }));
+    // AWS MCP Server（2LO）: AWS MCP Server を通るときだけ、構成の参照を許す（C39、C41）
+    role.addToPolicy(new iam.PolicyStatement({
+      sid: 'AwsMcpReadOnly',
+      actions: AWS_MCP_READ_ACTIONS,
+      resources: ['*'],
+      conditions: { StringEquals: { 'aws:CalledViaAWSMCP': 'aws-mcp.amazonaws.com' } },
+    }));
+    // 逆向きの限定: AWS MCP Server を通る呼び出しでは、参照のほかの権限を使わせない。
+    // これがないと、AI は run_script から Gateway の権限で Bedrock を直接呼べ（レート制限と Cedar の迂回）、
+    // GetResourceOauth2Token でほかの開発者の上流のトークンも取れる（設計書 4-8、C41）
+    role.addToPolicy(new iam.PolicyStatement({
+      sid: 'DenyOtherActionsViaAwsMcp',
+      effect: iam.Effect.DENY,
+      notActions: AWS_MCP_READ_ACTIONS,
+      resources: ['*'],
+      conditions: { Bool: { 'aws:ViaAWSMCPService': 'true' } },
+    }));
     tools.interceptor.grantInvoke(role);
 
     const authorizer = {
       customJwtAuthorizer: { discoveryUrl: identity.discoveryUrl, allowedScopes: [identity.gatewayScope] },
     };
-    const vpceId = network.gatewayEndpoint.vpcEndpointId;
-    const restrictToVpce = (name: string, gw: agentcore.CfnGateway) => {
+    // Gateway は全員で共有するので、許す IP は全開発者の VM の Elastic IP になる（設計書 4-5、C38）
+    const vmIps = cfg.users.map((u) => `${network.users[u].eip.attrPublicIp}/32`);
+    const restrictToVmIps = (name: string, gw: agentcore.CfnGateway) => {
       new agentcore.CfnResourcePolicy(this, `${name}Policy`, {
         resourceArn: gw.attrGatewayArn,
         policy: this.toJsonString({
           Version: '2012-10-17',
           Statement: [
-            { Sid: 'AllowViaVpce', Effect: 'Allow', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
-              Resource: gw.attrGatewayArn, Condition: { StringEquals: { 'aws:SourceVpce': vpceId } } },
-            { Sid: 'DenyOutsideVpce', Effect: 'Deny', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
+            { Sid: 'AllowFromVmIps', Effect: 'Allow', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
+              Resource: gw.attrGatewayArn, Condition: { IpAddress: { 'aws:SourceIp': vmIps } } },
+            { Sid: 'DenyOtherIps', Effect: 'Deny', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
               Resource: gw.attrGatewayArn,
-              Condition: { StringNotEquals: { 'aws:SourceVpce': vpceId }, Bool: { 'aws:ViaAWSService': 'false' } } },
+              Condition: { NotIpAddress: { 'aws:SourceIp': vmIps }, Bool: { 'aws:ViaAWSService': 'false' } } },
           ],
         }),
       });
     };
     const deliverLogs = (name: string, gw: agentcore.CfnGateway) => {
-      const group = new logs.LogGroup(this, `${name}Logs`, { retention: logs.RetentionDays.ONE_WEEK });
+      const group = new logs.LogGroup(this, `${name}Logs`, { retention: logs.RetentionDays.ONE_WEEK, removalPolicy: RemovalPolicy.DESTROY });
       const source = new logs.CfnDeliverySource(this, `${name}LogSource`, {
         name: `${cfg.prefix}-${name.toLowerCase()}`, logType: 'APPLICATION_LOGS', resourceArn: gw.attrGatewayArn,
       });
@@ -125,7 +154,7 @@ export class GatewayStack extends Stack {
     });
     const primary = inferenceTarget('bedrock-primary');
     const fallback = inferenceTarget('bedrock-fallback');
-    // どのモデル名で来ても主のモデルに送り、失敗したら予備のモデル（別の推論プロファイル）に切り替える（C4）
+    // どのモデル名で来ても主のモデルに送り、失敗したら予備のモデル（別の推論プロファイル）に切り替える（C7）
     const rule = new agentcore.CfnGatewayRule(this, 'FallbackRule', {
       gatewayIdentifier: inference.attrGatewayIdentifier,
       priority: 1,
@@ -137,7 +166,7 @@ export class GatewayStack extends Stack {
     });
     rule.addResourceDependency(primary);
     rule.addResourceDependency(fallback);
-    // 利用者（sub）ごとの制限。C26 では gekko:blockedSub に A の sub を入れて 0 にする
+    // 利用者（sub）ごとの制限。C10 では gekko:blockedSub に A の sub を入れて 0 にする
     const entries: agentcore.CfnGatewayRateLimit.LimitEntryProperty[] = [
       { dimensions: { '$.context.jwt.sub': '*' }, requests: [{ period: 'minute', rate: 60 }], tokens: [{ period: 'minute', rate: 200000 }] },
     ];
@@ -151,10 +180,10 @@ export class GatewayStack extends Stack {
       dimensionKeys: ['$.context.jwt.sub'],
       entries,
     });
-    restrictToVpce('Inference', inference);
+    restrictToVmIps('Inference', inference);
     deliverLogs('Inference', inference);
 
-    // ---------------- 送信側の資格情報（Identity） ----------------
+    // ---------------- 送信側の認証情報（Identity） ----------------
     const customProvider = (name: string, clientId: string, clientSecret: string,
       obo?: agentcore.CfnOAuth2CredentialProvider.OnBehalfOfTokenExchangeConfigProperty) =>
       new agentcore.CfnOAuth2CredentialProvider(this, name, {
@@ -208,8 +237,8 @@ export class GatewayStack extends Stack {
         } } },
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: oauth } }],
       });
-    const targets = [
-      // OBO: 開発者の JWT を whoami 宛てに交換する（C6、C7）
+    const targets: agentcore.CfnGatewayTarget[] = [
+      // OBO: 開発者の JWT を whoami 宛てに交換する（C12、C13）
       whoamiTarget('whoami-obo', {
         providerArn: oboProvider.attrCredentialProviderArn,
         grantType: 'TOKEN_EXCHANGE',
@@ -219,26 +248,125 @@ export class GatewayStack extends Stack {
           audience: cfg.oboAudience,
         },
       }),
-      // 2LO と利用者の文脈: サービスのトークンに、インターセプターが利用者を足す（C10）
+      // 2LO と利用者のコンテキスト: サービスのトークンに、インターセプターが利用者を足す（C17）
       whoamiTarget('whoami-ctx', { providerArn: m2mProvider.attrCredentialProviderArn, grantType: 'CLIENT_CREDENTIALS', scopes: [identity.whoamiScope] }),
-      // 2LO: サービスのトークンだけ（C11、対照）
+      // 2LO: サービスのトークンだけ（C18、対照）
       whoamiTarget('whoami-2lo', { providerArn: m2mProvider.attrCredentialProviderArn, grantType: 'CLIENT_CREDENTIALS', scopes: [identity.whoamiScope] }),
     ];
+
+    // AWS MCP Server（2LO）: Gateway が実行ロールで SigV4 署名する（設計書 4-8、C39〜C43）。
+    // ツールは作成時の同期に任せる（IAM の署名なので、利用者のトークンは要らない）。
+    // 署名のサービス名は文書で確かめていないので、gekko:awsMcpService で変えられる
+    const awsTarget = new agentcore.CfnGatewayTarget(this, 'aws', {
+      gatewayIdentifier: mcp.attrGatewayIdentifier,
+      name: 'aws',
+      targetConfiguration: { mcp: { mcpServer: { endpoint: `https://aws-mcp.${cfg.awsMcpRegion}.api.aws/mcp` } } },
+      credentialProviderConfigurations: [{
+        credentialProviderType: 'GATEWAY_IAM_ROLE',
+        credentialProvider: { iamCredentialProvider: { service: cfg.awsMcpService, region: cfg.awsMcpRegion } },
+      }],
+    });
+    targets.push(awsTarget);
 
     const actions = (target: string, toolNames: string[]) =>
       toolNames.map((t) => `AgentCore::Action::"${target}___${t}"`).join(', ');
     const whoamiTargets = ['whoami-obo', 'whoami-ctx', 'whoami-2lo'];
     const gw = `AgentCore::Gateway::"${mcp.attrGatewayArn}"`;
     const policies: Record<string, string> = {
-      // 全員に whoami と danger を許す。danger は次の forbid で止まる（forbid は permit より強い。C12）
+      // 全員に whoami と danger を許す。danger は次の forbid で止まる（forbid は permit より強い。C8）
       permit_whoami: `permit(principal is AgentCore::OAuthUser, action in [${whoamiTargets.map((t) => actions(t, ['whoami', 'danger'])).join(', ')}], resource == ${gw});`,
       forbid_danger: `forbid(principal, action in [${whoamiTargets.map((t) => actions(t, ['danger'])).join(', ')}], resource == ${gw});`,
-      // 開発者 A だけに restricted を許す（C25）
+      // 開発者 A だけに restricted を許す（C9）
       permit_restricted_a: `permit(principal is AgentCore::OAuthUser, action in [${whoamiTargets.map((t) => actions(t, ['restricted'])).join(', ')}], resource == ${gw}) when { principal.hasTag("username") && principal.getTag("username") == "${cfg.users[0]}" };`,
+      // AWS MCP Server: 参照に使うツールだけを全員に許す（C39）
+      permit_aws: `permit(principal is AgentCore::OAuthUser, action in [${actions('aws', AWS_MCP_TOOLS)}], resource == ${gw});`,
     };
+    if (cfg.forbidAwsRunScript) {
+      // C42: 汎用のツールを、ツールごと止められるか
+      policies.forbid_aws_run_script = `forbid(principal, action in [${actions('aws', ['aws___run_script'])}], resource == ${gw});`;
+    }
 
-    // ---------------- 3LO（GitHub）: Secrets Manager に OAuth アプリの値があるときだけ ----------------
-    if (cfg.githubSecretName && tools.consentUrl) {
+    // ---------------- 3LO（GitHub）と Consent portal: Secrets Manager に OAuth アプリの値があるときだけ ----------------
+    if (cfg.githubSecretName) {
+      // ポータルの IdP は Cognito。ポータル用のアプリクライアント（シークレットつき、openid）を credential provider に登録する（設計書 4-9、S43）
+      const portalClient = new cognito.UserPoolClient(this, 'PortalClient', {
+        userPool: identity.userPool,
+        userPoolClientName: 'consent-portal',
+        generateSecret: true,
+        authFlows: {},
+        oAuth: {
+          flows: { authorizationCodeGrant: true },
+          scopes: [cognito.OAuthScope.OPENID],
+          // ポータルの URL は作るまで分からない。下の PortalCallback が <portalUrl>/callback に置き換える
+          callbackUrls: ['https://localhost/consent-portal-placeholder'],
+        },
+      });
+      new cognito.CfnManagedLoginBranding(this, 'PortalBranding', {
+        userPoolId: identity.userPool.userPoolId, clientId: portalClient.userPoolClientId, useCognitoProvidedValues: true,
+      });
+      const portalIdp = customProvider('PortalIdp', portalClient.userPoolClientId, portalClient.userPoolClientSecret.unsafeUnwrap());
+
+      const portalRole = new iam.Role(this, 'PortalRole', {
+        assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com', { conditions: {
+          StringEquals: { 'aws:SourceAccount': this.account },
+          ArnLike: { 'aws:SourceArn': `arn:aws:bedrock-agentcore:${this.region}:${this.account}:consent-portal/*` },
+        } }),
+        description: 'Execution role of the gekko18 consent portal',
+      });
+      portalRole.addToPolicy(new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:GetGateway', 'bedrock-agentcore:GetGatewayTarget', 'bedrock-agentcore:ListGatewayTargets'],
+        resources: [mcp.attrGatewayArn],
+      }));
+      portalRole.addToPolicy(new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:GetOauth2CredentialProvider', 'bedrock-agentcore:ListOauth2CredentialProviders'],
+        resources: [
+          `arn:aws:bedrock-agentcore:${this.region}:${this.account}:token-vault/default/oauth2credentialprovider/*`,
+          `arn:aws:bedrock-agentcore:${this.region}:${this.account}:token-vault/default`,
+        ],
+      }));
+      portalRole.addToPolicy(new iam.PolicyStatement({
+        actions: ['bedrock-agentcore:CompleteResourceTokenAuth', 'bedrock-agentcore:GetResourceOauth2Token',
+          'bedrock-agentcore:GetWorkloadAccessTokenForJWT'],
+        resources: ['*'],
+      }));
+      portalRole.addToPolicy(new iam.PolicyStatement({
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:bedrock-agentcore-identity!default/oauth2/*`],
+        conditions: { StringEquals: { 'aws:ResourceTag/aws:secretsmanager:owningService': 'bedrock-agentcore-identity' } },
+      }));
+
+      const portal = new agentcore.CfnConsentPortal(this, 'ConsentPortal', {
+        name: `${cfg.prefix}-consent`,
+        description: 'Developers grant GitHub access to their AI here (3LO)',
+        executionRoleArn: portalRole.roleArn,
+        idpConfig: { credentialProviderArn: portalIdp.attrCredentialProviderArn, scopes: ['openid'] },
+        sources: [{ identifier: mcp.attrGatewayIdentifier, type: 'agentcore-gateway' }],
+      });
+      portal.node.addDependency(portalRole);
+
+      // ポータルの callback を、ポータル用クライアントに登録する。UpdateUserPoolClient は渡さなかった項目を既定に戻すので、
+      // 上の PortalClient と同じ値をすべて渡す。PortalClient を CloudFormation で変えると callback が placeholder に戻るので、
+      // そのときはこのリソースも作り直す（id を変える）
+      new cr.AwsCustomResource(this, 'PortalCallback', {
+        onUpdate: {
+          service: 'CognitoIdentityServiceProvider',
+          action: 'updateUserPoolClient',
+          parameters: {
+            UserPoolId: identity.userPool.userPoolId,
+            ClientId: portalClient.userPoolClientId,
+            ClientName: 'consent-portal',
+            AllowedOAuthFlowsUserPoolClient: true,
+            AllowedOAuthFlows: ['code'],
+            AllowedOAuthScopes: ['openid'],
+            SupportedIdentityProviders: ['COGNITO'],
+            CallbackURLs: [`${portal.attrPortalUrl}/callback`],
+          },
+          physicalResourceId: cr.PhysicalResourceId.of(`${cfg.prefix}-portal-callback`),
+        },
+        policy: cr.AwsCustomResourcePolicy.fromSdkCalls({ resources: [identity.userPool.userPoolArn] }),
+        installLatestAwsSdk: false,
+      });
+
       const gh = secretsmanager.Secret.fromSecretNameV2(this, 'GithubApp', cfg.githubSecretName);
       const ghProvider = new agentcore.CfnOAuth2CredentialProvider(this, 'Github', {
         name: `${cfg.prefix}-github`,
@@ -259,17 +387,23 @@ export class GatewayStack extends Stack {
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: {
           providerArn: ghProvider.attrCredentialProviderArn,
           grantType: 'AUTHORIZATION_CODE',
-          defaultReturnUrl: tools.consentUrl,
+          // 同意の後、GitHub は開発者をポータルに戻し、ポータルが結び付ける（S43。文書の指定どおりの URL）
+          defaultReturnUrl: `${portal.attrPortalUrl}/connect/callback`,
           scopes: ['read:user'],
         } } }],
       }));
       policies.permit_github = `permit(principal is AgentCore::OAuthUser, action in [${actions('github', cfg.githubTools)}], resource == ${gw});`;
       new CfnOutput(this, 'GithubCallbackUrl', { value: ghProvider.attrCallbackUrl, description: 'GitHub の OAuth アプリに登録する callback URL' });
+      new CfnOutput(this, 'ConsentPortalUrl', { value: portal.attrPortalUrl, description: '開発者が GitHub に前もって同意するページ（C14）' });
+      acknowledge(portalRole, [
+        { id: 'AwsSolutions-IAM5', reason: 'Consent portal の実行ロールは、文書の指定どおり Identity の API とトークン保管庫を * や接頭辞で許す' },
+      ]);
     }
 
     // 作成時の Cedar の解析は、条件のない permit（Overly Permissive）と、必ず拒否する forbid（Overly Restrictive）を
     // 誤りとして拒む。この 2 つは意図どおりなので、解析の指摘を無視する。条件付きの permit は解析を残す。
-    const unconditional = new Set(['permit_whoami', 'forbid_danger', 'permit_github']);
+    // AWS MCP Server のツールは同期で決まり、作成時のスキーマに載らないことがあるので、これも解析の指摘を無視する。
+    const unconditional = new Set(['permit_whoami', 'forbid_danger', 'permit_github', 'permit_aws', 'forbid_aws_run_script']);
     for (const [name, statement] of Object.entries(policies)) {
       const p = new agentcore.CfnPolicy(this, `Policy_${name}`, {
         policyEngineId: engine.attrPolicyEngineId,
@@ -279,7 +413,7 @@ export class GatewayStack extends Stack {
       });
       targets.forEach((t) => p.addResourceDependency(t));
     }
-    restrictToVpce('Mcp', mcp);
+    restrictToVmIps('Mcp', mcp);
     deliverLogs('Mcp', mcp);
 
     // VM は起動時にこれを読む（スタック間の参照を作らないため）
@@ -289,7 +423,12 @@ export class GatewayStack extends Stack {
     new CfnOutput(this, 'McpGatewayUrl', { value: mcp.attrGatewayUrl });
 
     acknowledge(role, [
-      { id: 'AwsSolutions-IAM5', reason: 'Bedrock のモデルと推論プロファイル、Identity の API は資源を名前で絞れない。PoC では * にする' },
+      { id: 'AwsSolutions-IAM5', reason: 'Bedrock のモデルと推論プロファイル、Identity の API、AWS MCP Server の参照は資源を名前で絞れない。PoC では * にする' },
+    ]);
+    acknowledge(this, [
+      { id: 'AwsSolutions-IAM4', reason: 'CDK が作る補助の Lambda（AwsCustomResource）の管理用ポリシー' },
+      { id: 'AwsSolutions-L1', reason: 'CDK が作る補助の Lambda のランタイム' },
+      { id: 'AwsSolutions-SMG4', reason: 'Cognito のクライアントの秘密は Cognito 側でしか変えられない' },
     ]);
   }
 }

@@ -1,9 +1,0 @@
-// Box の中から外へは、トークンの代理（host.box.internal の 4259 と 4260）にだけ出られる。
-// IMDS（169.254.169.254）、Docker のソケット、ほかの宛先は既定で拒否される（C5）。
-@id("token_proxy_connect")
-permit (principal, action == Box::Action::"net:connect", resource)
-when { context.input.host == "host.box.internal" && (context.input.port == 4259 || context.input.port == 4260) };
-
-@id("token_proxy_request")
-permit (principal, action == Box::Action::"http:request", resource)
-when { context.input.host == "host.box.internal" && (context.input.port == 4259 || context.input.port == 4260) };

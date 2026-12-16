@@ -1,7 +1,7 @@
 """MCP 用 Gateway の要求インターセプター（「2LO と利用者の文脈」）。
 
 whoami-ctx ターゲットの tools/call だけを書き換える。Gateway が検証した受信 JWT から sub と username を取り、
-引数 `user` と `_meta["gekko/user"]` を上書きする。AI が偽の `user` を送っても、ここで置き換わる（C10）。
+引数 `user` と `_meta["gekko/user"]` を上書きする。AI が偽の `user` を送っても、ここで置き換わる（C17）。
 JWT の署名は Gateway の受信認証が確かめ済みなので、ここでは中身を読むだけにする。
 """
 import base64

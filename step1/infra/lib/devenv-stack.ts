@@ -30,19 +30,21 @@ export class DevEnvStack extends Stack {
     const { cfg, user, network, identity } = props;
     const base = network.users[user];
     const paramName = `${cfg.paramPrefix}/${user}/config`;
+    // 所有者の sub。scripts/create-test-users.sh が利用者を作るときに書く（CloudFormation の管理外）
+    const ownerSubParam = `${cfg.paramPrefix}/${user}/owner-sub`;
 
-    // 受信は CloudFront からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C23）
+    // 受信は CloudFront からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C21）。
+    // 送信はプロトコルとポートだけで絞り、宛先は絞らない（設計書 4-5、6 章）
     const sg = new ec2.SecurityGroup(this, 'VmSg', { vpc: network.vpc, allowAllOutbound: false, description: `VM of ${user}` });
     const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
     sg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(80), 'CloudFront VPC origin');
-    sg.addEgressRule(ec2.Peer.ipv4(network.vpc.vpcCidrBlock), ec2.Port.tcp(443), 'VPC endpoints');
+    sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'HTTPS to anywhere');
     sg.addEgressRule(ec2.Peer.ipv4(network.vpc.vpcCidrBlock), ec2.Port.tcp(2049), 'EFS');
-    const s3PrefixList = ec2.PrefixList.fromLookup(this, 'S3', { prefixListName: `com.amazonaws.${this.region}.s3` });
-    sg.addEgressRule(ec2.Peer.prefixList(s3PrefixList.prefixListId), ec2.Port.tcp(443), 'S3 gateway endpoint');
 
     const instance = new ec2.Instance(this, 'Vm', {
       vpc: network.vpc,
-      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      associatePublicIpAddress: false,
       instanceType: new ec2.InstanceType(cfg.instanceType),
       machineImage: ec2.MachineImage.latestAmazonLinux2023(),
       role: base.role,
@@ -50,7 +52,8 @@ export class DevEnvStack extends Stack {
       blockDevices: [{ deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(30, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3 }) }],
       userDataCausesReplacement: true,
     });
-    // IMDSv2 を必須にし、ホップ数 1 でコンテナから IMDS に届かないようにする（起動テンプレートを使うので CDK の requireImdsv2 は使わない）
+    // IMDSv2 を必須にし、ホップ数を 1 にする（起動テンプレートを使うので CDK の requireImdsv2 は使わない）。
+    // VM の上のプロセスは IMDS からロールの認証情報を読める（設計書 6 章の 5 行目、C31）ので、ロールは最小にする
     (instance.node.defaultChild as ec2.CfnInstance).addPropertyOverride('MetadataOptions', {
       HttpTokens: 'required', HttpPutResponseHopLimit: 1, HttpEndpoint: 'enabled',
     });
@@ -66,13 +69,17 @@ export class DevEnvStack extends Stack {
       });
       cfnVm.launchTemplate = { launchTemplateId: lt.launchTemplateId, version: lt.latestVersionNumber };
     }
+    // 外へは利用者の Elastic IP で出る。Gateway はこの IP からの呼び出しだけを受ける（設計書 4-5）
+    new ec2.CfnEIPAssociation(this, 'EipAssoc', { allocationId: base.eip.attrAllocationId, instanceId: instance.instanceId });
+    // VM の管理（失効の Lambda）は、Owner から所有者の sub を引く（設計書 5 章）
     Tags.of(instance).add('Owner', user);
     Tags.of(instance).add('Name', `${cfg.prefix}-${user}`);
     instance.userData.addCommands(
       'set -euxo pipefail',
       'install -d -m 700 /opt/gekko',
       `aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/`,
-      `GEKKO_USER=${user} GEKKO_REGION=${this.region} GEKKO_PARAM=${paramName} GEKKO_GATEWAY_PARAMS=${cfg.paramPrefix}/gateway ` +
+      `GEKKO_USER=${user} GEKKO_REGION=${this.region} GEKKO_PARAM=${paramName} GEKKO_OWNER_SUB_PARAM=${ownerSubParam} ` +
+        `GEKKO_GATEWAY_PARAMS=${cfg.paramPrefix}/gateway ` +
         `GEKKO_BUCKET=${network.artifactBucket.bucketName} bash /opt/gekko/vm/bootstrap.sh > /var/log/gekko-bootstrap.log 2>&1`,
     );
 
@@ -91,7 +98,7 @@ export class DevEnvStack extends Stack {
     });
     const siteUrl = `https://${distribution.distributionDomainName}`;
 
-    // 開発者の web クライアント。認証プロキシが認可コードで使い、トークンの代理がリフレッシュに使う
+    // 開発者の web クライアント。トークンプロキシが、サインイン（認可コード）と取り直し（リフレッシュ）に使う
     const gatewayInvoke = new cognito.ResourceServerScope({ scopeName: 'invoke', scopeDescription: '' });
     const whoamiRead = new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: '' });
     const client = new cognito.UserPoolClient(this, 'WebClient', {
@@ -138,13 +145,14 @@ export class DevEnvStack extends Stack {
       }),
     });
 
-    // VM のロールに足す権限は、自分の設定と秘密、ソフトの置き場の読み取りだけ（Bedrock は付けない）
+    // VM のロールに足す権限は、起動時に読む自分の設定と秘密、ソフトの置き場の読み取りだけ（Bedrock も AWS の操作も付けない。設計書 4-3）
     const p = new iam.Policy(this, 'VmReads', {
       statements: [
         new iam.PolicyStatement({
           actions: ['ssm:GetParameter'],
           resources: [
             `arn:aws:ssm:${this.region}:${this.account}:parameter${paramName}`,
+            `arn:aws:ssm:${this.region}:${this.account}:parameter${ownerSubParam}`,
             `arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/gateway/*`,
           ],
         }),

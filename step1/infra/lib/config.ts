@@ -2,9 +2,9 @@ import { App } from 'aws-cdk-lib';
 
 /** cdk.json の context（gekko:*）から読む PoC の設定。 */
 export interface PocConfig {
-  /** Cognito のユーザー名。VM の所有者の照合にも使う。 */
+  /** Cognito のユーザー名。所有者の照合には、利用者を作るときに SSM に書く sub を使う。 */
   readonly users: string[];
-  /** web クライアントのアクセストークンの有効期間（分）。C17 では 5 にする。 */
+  /** web クライアントのアクセストークンの有効期間（分）。C6 では 5 にする。 */
   readonly accessTokenMinutes: number;
   /** 推論用 Gateway の inference コネクター（bedrock-runtime など）。 */
   readonly inferenceConnector: string;
@@ -14,11 +14,17 @@ export interface PocConfig {
   readonly oboActorToken: string;
   /** OBO で求める aud。Cognito のリソースサーバーの識別子。 */
   readonly oboAudience: string;
-  /** C26 用。この sub の推論を 0 件に絞る。空なら絞らない。 */
+  /** C10 用。この sub の推論を 0 件に絞る。空なら絞らない。 */
   readonly blockedSub: string;
   /** GitHub の OAuth アプリの Secrets Manager の名前。空なら 3LO を作らない。 */
   readonly githubSecretName: string;
   readonly githubTools: string[];
+  /** AWS MCP Server に SigV4 で署名するときのサービス名（文書で確かめていない。C39 で確かめる）。 */
+  readonly awsMcpService: string;
+  /** AWS MCP Server のエンドポイントのリージョン。 */
+  readonly awsMcpRegion: string;
+  /** C42 用。true なら AWS MCP Server の run_script を Cedar で forbid する。 */
+  readonly forbidAwsRunScript: boolean;
   /** VM のインスタンスタイプ。 */
   readonly instanceType: string;
   /** VM をスポット（1 回限り、回収されたら終了）で起動するか。 */
@@ -43,6 +49,9 @@ export function readConfig(app: App): PocConfig {
     blockedSub: get('blockedSub'),
     githubSecretName: get('githubSecretName'),
     githubTools: list(get('githubTools', 'get_me')),
+    awsMcpService: get('awsMcpService', 'aws-mcp'),
+    awsMcpRegion: get('awsMcpRegion', 'ap-northeast-1'),
+    forbidAwsRunScript: get('forbidAwsRunScript', 'false') === 'true',
     instanceType: get('instanceType', 't3a.small'),
     spot: get('spot', 'true') !== 'false',
     prefix: 'gekko18',

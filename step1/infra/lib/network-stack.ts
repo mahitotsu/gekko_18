@@ -14,19 +14,23 @@ export interface NetworkStackProps extends StackProps {
   readonly cfg: PocConfig;
 }
 
-/** 利用者ごとに、VM のロールと EFS のアクセスポイントをここで作る（EFS のポリシーと循環しないように）。 */
+/**
+ * 利用者ごとに、VM のロール、EFS のアクセスポイント、Elastic IP をここで作る。
+ * ロールは EFS のポリシーと循環しないように、Elastic IP は Gateway のリソースポリシーが参照するように、ここに置く。
+ */
 export interface UserBase {
   readonly role: iam.Role;
   readonly accessPoint: efs.AccessPoint;
+  readonly eip: ec2.CfnEIP;
 }
 
 /**
- * VPC（分離サブネット 1 つ）、VPC endpoint、DNS Firewall、EFS、ソフトの置き場の S3。
- * インターネットゲートウェイは CloudFront の VPC origin の条件なので VPC に付けるが、ルートは作らない。
+ * VPC（パブリックサブネット 1 つ）、DNS Firewall、EFS、ソフトの置き場の S3、利用者ごとの Elastic IP（設計書 4-5）。
+ * VM は Elastic IP でインターネットに出る。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので置かない。
+ * S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
  */
 export class NetworkStack extends Stack {
   readonly vpc: ec2.Vpc;
-  readonly gatewayEndpoint: ec2.InterfaceVpcEndpoint;
   readonly fileSystem: efs.FileSystem;
   readonly artifactBucket: s3.Bucket;
   readonly users: Record<string, UserBase> = {};
@@ -39,32 +43,24 @@ export class NetworkStack extends Stack {
       ipAddresses: ec2.IpAddresses.cidr('10.18.0.0/16'),
       maxAzs: 1,
       natGateways: 0,
-      subnetConfiguration: [{ name: 'dev', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 24 }],
+      // インターネットゲートウェイとルートは CDK が作る。VM は自動のパブリック IP ではなく、利用者ごとの Elastic IP で出る
+      subnetConfiguration: [{ name: 'dev', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false }],
       // AL2023 のリポジトリと、ソフトの置き場に届ける
       gatewayEndpoints: { S3: { service: ec2.GatewayVpcEndpointAwsService.S3 } },
     });
-    // CloudFront の VPC origin は、VPC にインターネットゲートウェイが付いていることを求める。経路は作らない。
-    const igw = new ec2.CfnInternetGateway(this, 'Igw');
-    new ec2.CfnVPCGatewayAttachment(this, 'IgwAttach', { vpcId: this.vpc.vpcId, internetGatewayId: igw.ref });
 
-    // --- VPC endpoint（Bedrock の endpoint は置かない。AI が Gateway を迂回できないように）
-    const endpointSg = new ec2.SecurityGroup(this, 'EndpointSg', { vpc: this.vpc, allowAllOutbound: false, description: 'VPC endpoints' });
-    endpointSg.addIngressRule(ec2.Peer.ipv4(this.vpc.vpcCidrBlock), ec2.Port.tcp(443), 'HTTPS from the VPC');
-    const iface = (name: string, service: ec2.IInterfaceVpcEndpointService) =>
-      this.vpc.addInterfaceEndpoint(name, { service, privateDnsEnabled: true, securityGroups: [endpointSg] });
-    this.gatewayEndpoint = iface('AgentCoreGateway', new ec2.InterfaceVpcEndpointService(`com.amazonaws.${this.region}.bedrock-agentcore.gateway`, 443));
-    const A = ec2.InterfaceVpcEndpointAwsService;
-    iface('Ssm', A.SSM);
-    iface('SsmMessages', A.SSM_MESSAGES);
-    iface('Ec2Messages', A.EC2_MESSAGES);
-    iface('SecretsManager', A.SECRETS_MANAGER);
-    // PoC では、時間課金を減らすため CodeArtifact、ECR、Logs の endpoint を置かない。
-    // Claude Code などは手元で固めて S3 から入れる（scripts/stage-artifacts.sh）。
-
-    // --- DNS Firewall: AWS のドメインと VPC の内部名だけを引ける。DNS を使った持ち出しを塞ぐ
+    // --- DNS Firewall: 許可したドメインだけを引ける。DNS クエリに載せる持ち出しを塞ぐ。IP の直接指定は止めない（設計書 6 章）
     const allow = new r53r.CfnFirewallDomainList(this, 'AllowDomains', {
       name: `${cfg.prefix}-allow`,
-      domains: ['amazonaws.com', '*.amazonaws.com', '*.compute.internal'],
+      domains: [
+        'amazonaws.com', '*.amazonaws.com', '*.compute.internal',
+        'amazoncognito.com', '*.amazoncognito.com', // サインインとトークンの取り直し
+        'api.aws', '*.api.aws', // AWS の新しい形のエンドポイント
+        'on.aws', '*.on.aws', // Lambda の関数 URL（C35 で whoami を直接呼ぶ）
+        'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
+        'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
+        'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
+      ],
     });
     const all = new r53r.CfnFirewallDomainList(this, 'AllDomains', { name: `${cfg.prefix}-all`, domains: ['*'] });
     const ruleGroup = new r53r.CfnFirewallRuleGroup(this, 'DnsRules', {
@@ -117,6 +113,8 @@ export class NetworkStack extends Stack {
     });
 
     for (const user of cfg.users) {
+      // Gateway のリソースポリシーは、全利用者の Elastic IP からの呼び出しだけを許す（設計書 4-5）
+      const eip = new ec2.CfnEIP(this, `Eip-${user}`, { domain: 'vpc', tags: [{ key: 'Owner', value: user }] });
       const accessPoint = this.fileSystem.addAccessPoint(`Ap-${user}`, {
         path: `/users/${user}`,
         posixUser: { uid: '2000', gid: '2000' },
@@ -124,7 +122,7 @@ export class NetworkStack extends Stack {
       });
       const role = new iam.Role(this, `VmRole-${user}`, {
         assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
-        description: `VM role of ${user}. No Bedrock permissions.`,
+        description: `VM role of ${user}. SSM, logs, and EFS only. No Bedrock or other AWS permissions.`,
         managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore')],
       });
       role.addToPolicy(new iam.PolicyStatement({
@@ -132,7 +130,7 @@ export class NetworkStack extends Stack {
         resources: [this.fileSystem.fileSystemArn],
         conditions: { StringEquals: { 'elasticfilesystem:AccessPointArn': accessPoint.accessPointArn } },
       }));
-      this.users[user] = { role, accessPoint };
+      this.users[user] = { role, accessPoint, eip };
       acknowledge(role, [
         { id: 'AwsSolutions-IAM4', reason: 'SSM の管理用ポリシーは PoC で VM に入るために使う' },
         { id: 'AwsSolutions-IAM5', reason: 'devenv スタックで、自分の SSM パラメーターと S3 の接頭辞に限って足す' },
@@ -140,10 +138,9 @@ export class NetworkStack extends Stack {
     }
 
     new CfnOutput(this, 'ArtifactBucketName', { value: this.artifactBucket.bucketName });
-    new CfnOutput(this, 'GatewayVpceId', { value: this.gatewayEndpoint.vpcEndpointId });
 
     acknowledge(this, [
-      { id: 'AwsSolutions-EC23', reason: '受信は VPC の CIDR からだけで、0.0.0.0/0 ではない（CIDR がトークンのため検査できない）' },
+      { id: 'AwsSolutions-EC23', reason: 'EFS の受信は VPC の CIDR からだけで、0.0.0.0/0 ではない（CIDR がトークンのため検査できない）' },
       { id: 'AwsSolutions-VPC7', reason: 'PoC では VPC のフローログを取らない' },
       { id: 'AwsSolutions-S1', reason: 'ソフトの置き場はアクセスログを取らない（PoC）' },
       { id: 'AwsSolutions-IAM4', reason: 'CDK が作る補助の Lambda（BucketDeployment、自動削除）の管理用ポリシー' },

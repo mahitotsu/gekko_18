@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """
-トークンの代理（設計書 4-12、5 章）。開発者と別の OS ユーザー tokenproxy で動く。
+トークンプロキシ（設計書 4-11、5 章）。dev と別の OS ユーザー tokenproxy で動き、次の 3 つの口を 127.0.0.1 だけで待つ。
 
+- 127.0.0.1:9000 → サインインの受け口。nginx の auth_request と /_auth/ から呼ばれる
+    /_auth/login     Cognito の Managed Login へ送る（認可コードフロー）
+    /_auth/callback  コードをトークンに換え、sub が VM の所有者の sub と一致するときだけセッションを作る（C19）
+    /_auth/check     セッションの確認（nginx の auth_request）
+    /_auth/logout    セッションを消す
 - 127.0.0.1:4259 → 推論用 Gateway の /inference（Claude Code の ANTHROPIC_BASE_URL）
 - 127.0.0.1:4260 → MCP 用 Gateway（/mcp）
-Box の中からは host.box.internal:4259/4260 で届く。
 
-受けた要求の Authorization と x-api-key を捨て、Cognito のアクセストークンを付けて送る。
-期限の 2 分前にリフレッシュトークンで取り直し、取り直したトークンはメモリーにだけ持つ（C17）。
-開発者がサインインし直して tokens.json が変わったら、読み直す。応答はストリームのまま返す（SSE）。
+トークンはファイルに置かず、このプロセスのメモリーにだけ持つ。サインインのたびに最後の 1 組で置き換え、
+期限の 2 分前にリフレッシュトークンで取り直す（C6）。プロセスが止まるとトークンは消え、サインインし直しになる（C45）。
+Gateway へは、受けた要求の Authorization と x-api-key を捨て、アクセストークンを付けて送る（C34）。応答はストリームのまま返す（SSE）。
+設定は /etc/tokenproxy/client.json（root:tokenproxy 640）。トークンもクライアントの秘密もログに出さない。
 """
 from __future__ import annotations
 import base64
@@ -16,46 +21,124 @@ import http.client
 import http.server
 import json
 import os
+import secrets
 import threading
 import time
 import urllib.parse
 import urllib.request
 
-CLIENT = json.load(open("/etc/tokenproxy/client.json"))
-TOKENS_FILE = "/etc/tokenproxy/tokens.json"
+CONF = json.load(open(os.environ.get("TOKENPROXY_CONFIG", "/etc/tokenproxy/client.json")))
+SESSION_SECONDS = 12 * 3600
 HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",
        "host", "authorization", "x-api-key", "content-length"}
 _lock = threading.Lock()
-_tok = {"access": None, "refresh": None, "exp": 0, "mtime": 0}
+_tok = {"access": None, "refresh": None, "exp": 0}
+_states: dict[str, tuple[str, float]] = {}
+_sessions: dict[str, float] = {}
+
+
+def _claims(jwt: str) -> dict:
+    """署名は確かめない。トークンは今 Cognito のトークンエンドポイントから TLS で受け取ったものだけを読む。"""
+    p = jwt.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+
+
+def _token_request(form: dict) -> dict:
+    basic = base64.b64encode(f"{CONF['client_id']}:{CONF['client_secret']}".encode()).decode()
+    req = urllib.request.Request(
+        f"{CONF['cognito_domain']}/oauth2/token",
+        data=urllib.parse.urlencode({**form, "client_id": CONF["client_id"]}).encode(),
+        headers={"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+
+
+def _keep(tokens: dict, refresh: str | None) -> None:
+    _tok.update(access=tokens["access_token"], refresh=refresh,
+                exp=int(time.time()) + int(tokens.get("expires_in", 3600)))
 
 
 def _token() -> str | None:
     with _lock:
-        try:
-            m = os.stat(TOKENS_FILE).st_mtime
-        except FileNotFoundError:
-            return None
-        if m != _tok["mtime"]:
-            d = json.load(open(TOKENS_FILE))
-            _tok.update(access=d["access_token"], refresh=d.get("refresh_token"), exp=d["expires_at"], mtime=m)
-        if _tok["exp"] - 120 < time.time() and _tok["refresh"]:
-            basic = base64.b64encode(f"{CLIENT['client_id']}:{CLIENT['client_secret']}".encode()).decode()
-            req = urllib.request.Request(
-                CLIENT["token_endpoint"],
-                data=urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": _tok["refresh"],
-                                             "client_id": CLIENT["client_id"]}).encode(),
-                headers={"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"})
+        if _tok["access"] and _tok["exp"] - 120 < time.time() and _tok["refresh"]:
             try:
-                with urllib.request.urlopen(req, timeout=10) as r:
-                    d = json.load(r)
-                _tok.update(access=d["access_token"], exp=int(time.time()) + int(d.get("expires_in", 3600)))
+                d = _token_request({"grant_type": "refresh_token", "refresh_token": _tok["refresh"]})
+                # ローテーションは段階 1 では使わない。返ってきたら持ち替える（設計書 5 章）
+                _keep(d, d.get("refresh_token") or _tok["refresh"])
                 print(f"refreshed access token, valid for {d.get('expires_in')} s", flush=True)
             except Exception as e:  # 取り直せなければ古いトークンで送り、Gateway の 401 を返す
                 print(f"refresh failed: {type(e).__name__}", flush=True)
         return _tok["access"]
 
 
-def handler_for(base_url: str):
+class AuthHandler(http.server.BaseHTTPRequestHandler):
+    """サインインの受け口（9000）。nginx を経て、ブラウザからだけ来る想定。"""
+
+    def _send(self, code: int, body: str = "", headers: dict | None = None) -> None:
+        b = body.encode()
+        self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _session(self) -> str | None:
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "gekko_sid" and _sessions.get(v, 0) > time.time():
+                return v
+        return None
+
+    def do_GET(self):  # noqa: N802
+        url = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        site = CONF["site_url"]
+        redirect_uri = f"{site}/_auth/callback"
+        if url.path == "/_auth/check":
+            return self._send(200 if self._session() else 401)
+        if url.path == "/_auth/login":
+            state = secrets.token_urlsafe(24)
+            rd = q.get("rd", "/")
+            _states[state] = (rd if rd.startswith("/") and not rd.startswith("//") else "/", time.time() + 600)
+            loc = f"{CONF['cognito_domain']}/oauth2/authorize?" + urllib.parse.urlencode({
+                "response_type": "code", "client_id": CONF["client_id"], "redirect_uri": redirect_uri,
+                "scope": CONF["scopes"], "state": state})
+            return self._send(302, "", {"Location": loc})
+        if url.path == "/_auth/callback":
+            st = _states.pop(q.get("state", ""), None)
+            if not st or st[1] < time.time() or "code" not in q:
+                return self._send(400, "サインインをやり直してください。")
+            try:
+                tokens = _token_request({"grant_type": "authorization_code", "code": q["code"], "redirect_uri": redirect_uri})
+            except Exception as e:
+                print(f"code exchange failed: {type(e).__name__}", flush=True)
+                return self._send(502, "サインインに失敗しました。やり直してください。")
+            sub = _claims(tokens["access_token"]).get("sub")
+            if not sub or sub != CONF["owner_sub"]:
+                print("refused sign-in: sub does not match the owner of this VM", flush=True)
+                return self._send(403, "この VM の所有者ではありません。")
+            with _lock:
+                _keep(tokens, tokens.get("refresh_token"))
+            sid = secrets.token_urlsafe(32)
+            _sessions[sid] = time.time() + SESSION_SECONDS
+            cookie = f"gekko_sid={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={SESSION_SECONDS}"
+            return self._send(302, "", {"Location": st[0], "Set-Cookie": cookie})
+        if url.path == "/_auth/logout":
+            sid = self._session()
+            if sid:
+                _sessions.pop(sid, None)
+            return self._send(302, "", {"Location": f"{CONF['cognito_domain']}/logout?" + urllib.parse.urlencode(
+                {"client_id": CONF["client_id"], "logout_uri": f"{site}/"}),
+                "Set-Cookie": "gekko_sid=; Path=/; Max-Age=0"})
+        return self._send(404)
+
+    def log_message(self, fmt, *args):  # パスにコードが入るので、パスは出さない
+        pass
+
+
+def proxy_handler(base_url: str):
     base = urllib.parse.urlparse(base_url)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -74,8 +157,13 @@ def handler_for(base_url: str):
                 headers["Content-Length"] = str(len(body))
             conn = http.client.HTTPSConnection(base.hostname, base.port or 443, timeout=600)
             try:
-                conn.request(self.command, base.path.rstrip("/") + self.path, body=body, headers=headers)
-                resp = conn.getresponse()
+                try:
+                    conn.request(self.command, base.path.rstrip("/") + self.path, body=body, headers=headers)
+                    resp = conn.getresponse()
+                except OSError as e:  # 名前解決や接続の失敗。応答を返さずに切らず、502 で知らせる
+                    print(f"gateway unreachable: {type(e).__name__}", flush=True)
+                    self.send_error(502, "Gateway unreachable")
+                    return
                 self.send_response(resp.status, resp.reason)
                 for k, v in resp.getheaders():
                     if k.lower() not in ("connection", "transfer-encoding", "keep-alive"):
@@ -97,8 +185,9 @@ def handler_for(base_url: str):
 
 if __name__ == "__main__":
     servers = [
-        http.server.ThreadingHTTPServer(("127.0.0.1", 4259), handler_for(CLIENT["inference_base"])),
-        http.server.ThreadingHTTPServer(("127.0.0.1", 4260), handler_for(CLIENT["mcp_base"])),
+        http.server.ThreadingHTTPServer(("127.0.0.1", 9000), AuthHandler),
+        http.server.ThreadingHTTPServer(("127.0.0.1", 4259), proxy_handler(CONF["inference_base"])),
+        http.server.ThreadingHTTPServer(("127.0.0.1", 4260), proxy_handler(CONF["mcp_base"])),
     ]
     for s in servers[1:]:
         threading.Thread(target=s.serve_forever, daemon=True).start()

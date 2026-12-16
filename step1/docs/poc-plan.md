@@ -80,7 +80,7 @@ ID の伝搬の 4 つのパターンを比べる。各パターンの使いど�
 | C35. AI が Gateway を通らずに、`whoami` の関数 URL を直接呼ぶ。自分で作った JWT を付け、引数 `user` に B を書く | Gateway を通らない呼び出しの ID を、MCP サーバーが信じないか | `whoami` の応答で、JWT の検証は失敗（`verified` が false）になる。検証用のサーバーは拒否せずに結果を返すので、`verified` で判定する |
 | C39. AI が AWS MCP Server のツールで、開発用アカウントの EC2 の一覧を取る。あわせて、VM の `~/.aws` と環境変数に AWS の認証情報がないことを見る | VM に AWS の認証情報を置かずに、AWS を参照できるか | 一覧を取れる。VM に AWS の認証情報はない |
 | C40. AI が AWS MCP Server のツールで、S3 バケットを作る。既存のオブジェクトの中身を取る | 実行ロールの権限が上限になるか | どちらも IAM で拒否される |
-| C41. 検証の担当者が Gateway の実行ロールを引き受け、AWS MCP Server を通さずに、C39 と同じ一覧を取る | 条件キー `aws:CalledViaAWSMCP` で、AWS の権限を AWS MCP Server の経路に限れるか | 拒否される |
+| C41. 検証の担当者が Gateway の実行ロールを引き受け、AWS MCP Server を通さずに、C39 と同じ一覧を取る。AI は `aws___run_script` で、Bedrock の呼び出しと `GetResourceOauth2Token` を試す | 条件キーで、AWS の権限を AWS MCP Server の経路に限り、その経路ではほかの権限を使わせないか | どれも拒否される |
 | C42. Cedar で `aws___run_script` を `forbid` し、AI が呼ぶ。続けて、ほかの AWS MCP Server のツールを呼ぶ | 汎用のツールをツールごとに止められるか | `aws___run_script` だけが拒否され、ほかのツールは呼べる |
 | C43. C39 と C40 の呼び出しを、CloudTrail と Gateway のログで探す | AWS の操作が誰のものか、どこで分かるか | CloudTrail には実行ロールが残り、開発者は残らない。Gateway のログの `sub` と時刻で、開発者と突き合わせられる |
 

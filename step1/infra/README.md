@@ -1,48 +1,48 @@
 # PoC 環境の IaC（infra）
 
-**この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[PoC の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [設計書](../docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
-
-**注意:** このコードと本文は、Box と interface endpoint を使っていた初版（[archive](../../archive/infra/README.md)）を写したものである。段階 1 の設計書に合わせた修正（Box を外す、Elastic IP、セキュリティグループ、Gateway の SourceIp）は、まだしていない。
+**この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 1 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 1 の設計書](../docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
 - **作るもの:** VPC、Cognito、Lambda、2 つの AgentCore Gateway、開発者ごとの VM を、5 種類のスタックで作る（[1. 構成](#1-スタックは-5-種類でdevenv-は開発者ごとに-1-つできる)）。
-- **作り方:** Network を先にデプロイし、ソフトを S3 に上げてから、残りをデプロイする。最後に検証用の利用者を作る（[2. 作る](#2-network-を先に作りソフトを上げてから残りを作る)）。
-- **費用:** 時間で課金される資源は、1 時間あたり約 0.10 ドル（推定）で、半分以上が interface endpoint。使わない日はスタックを消す（[4. 費用](#4-時間で課金される額の大半は-interface-endpoint)）。
-- **設計書との違い:** 検証を安く速く回すため、MFA と一部の endpoint を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
+- **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。VM は、利用者を作るときに記録した `sub` を待つ（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
+- **費用:** 時間で課金される資源は、1 時間あたり約 0.04 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vmelastic-ipebs-だけ)）。
+- **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
 
 ## 1. スタックは 5 種類で、DevEnv は開発者ごとに 1 つできる
 デプロイの順は、表の上から下である。利用者の一覧は `cdk.json` の `gekko:users`（既定は `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
 
 | スタック | 主な中身 |
 |---|---|
-| Gekko18Network | VPC（1 AZ、分離サブネット）、VPC endpoint、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
-| Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント |
-| Gekko18Tools | whoami（MCP サーバー）、リクエストインターセプター、コールバック（GitHub を使うときだけ）の Lambda |
-| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット、フォールバックのルール、レート制限、Cedar のポリシー、認証情報プロバイダー |
-| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、CloudFront（VPC origin）、利用者の web クライアント、VM が読む設定（SSM パラメーター） |
+| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール、利用者ごとの Elastic IP |
+| Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
+| Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
+| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、credential provider、Consent portal（GitHub を使うときだけ） |
+| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、Elastic IP の割り当て、CloudFront（VPC オリジン）、利用者の web クライアント、VM が読む設定（SSM パラメーター） |
 
 VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の `vm/` に上がる。VM は起動時に `vm/bootstrap.sh` を動かし、S3 の `artifacts/` からソフトを入れる。
 
-## 2. Network を先に作り、ソフトを上げてから残りを作る
+## 2. 利用者を先に作り、所有者の `sub` を記録してから VM を作る
 前提は次のとおり。
-- Node.js 22 以上と npm、AWS CLI v2、Linux x86_64 の手元（Box と Claude Code を、VM と同じ種類のバイナリで取るため）。
+- Node.js 22 以上と npm、AWS CLI v2、Linux x86_64 の手元（Claude Code を、VM と同じ種類のバイナリで取るため）。
 - 東京リージョンへの管理者相当の認証情報。
 - Bedrock で、`cdk.json` の `gekko:primaryModel` と `gekko:fallbackModel` が呼べること（[6. つまずきやすい点](#6-つまずきやすい点)）。
 
 ```sh
-cd infra
+cd step1/infra
 npm ci
 npx cdk bootstrap                        # そのアカウントとリージョンで初めて使うときだけ
 npm run build && npm run synth           # 型の検査と合成（cdk-nag の検査も走る）
-npx cdk deploy Gekko18Network
+npx cdk deploy Gekko18Network Gekko18Identity
+scripts/create-test-users.sh             # dev-a と dev-b を作り、sub を SSM に書く
 scripts/stage-artifacts.sh               # ソフトを取り、S3 の artifacts/ に上げる
 npx cdk deploy --all
-scripts/create-test-users.sh             # dev-a と dev-b を作る
 ```
 
+利用者を先に作るのは、VM の所有者の照合と終了時の失効が、利用者の `sub` を使うからである（設計書 4-2、5 章）。`sub` は利用者を作るまで決まらないので、`create-test-users.sh` が SSM の `/gekko18/<利用者>/owner-sub` に書く。VM は起動時に、この値を最長 45 分待つ。
+
 期待する結果は次のとおり。
-- `cdk deploy --all` の出力に、利用者ごとの `SiteUrl` と、Gateway の `InferenceUrl` と `McpUrl` が出る。
-- `create-test-users.sh` が利用者ごとに「作った」と出す。パスワードは Secrets Manager の `gekko18/<利用者>/password` にあり、画面には出ない。
+- `create-test-users.sh` が、利用者ごとに「作った」と「sub を書いた」と出す。パスワードは Secrets Manager の `gekko18/<利用者>/password` にあり、画面には出ない。
+- `cdk deploy --all` の出力に、利用者ごとの `SiteUrl` と、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。
 - VM の起動処理は、デプロイの後に 10 分ほどかかる。ログは VM の `/var/log/gekko-bootstrap.log` にあり、最後の行が `gekko bootstrap done` になる。
 
 ## 3. 動いていることを、ケースの前に確かめる
@@ -50,36 +50,38 @@ VM には SSM のセッションで入る。鍵と SSH は使わない。
 
 ```sh
 aws ssm start-session --target <InstanceId>
-sudo -u dev sudo -n true                 # 失敗する（dev に sudo はない）
-sudo -u dev cat /etc/tokenproxy/tokens.json   # 失敗する（トークンは tokenproxy だけが読める）
+sudo -u dev sudo -n true                       # 失敗する（dev に sudo はない）
+sudo -u dev cat /etc/tokenproxy/client.json    # 失敗する（root と tokenproxy だけが読める）
+sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/messages   # サインインの前は 503
 ```
 
 ブラウザでは、次を確かめる。
 1. A の `SiteUrl` を開き、dev-a でサインインすると、code-server が開く。
-2. 同じブラウザで B の `SiteUrl` を開くと、「この VM の所有者ではありません。」と出る。
-3. code-server の端末で `ai` を実行すると、Box の中で Claude Code が起動し、質問に 1 回答える。
-4. Claude Code の `/mcp` で、`gekko` のツールに `whoami-obo___whoami` などが出る。`whoami-obo___whoami` を呼ぶと、応答の `claims.sub` に dev-a の `sub` が入る。
+2. 同じブラウザで B の `SiteUrl` を開くと、「この VM の所有者ではありません。」と出る（C19）。
+3. code-server の端末で `claude` を実行すると、Claude Code が起動し、質問に 1 回答える（C2）。
+4. Claude Code の `/mcp` で、`gekko` のツールに `whoami-obo___whoami` と `aws___aws___list_regions` などが出る。`whoami-obo___whoami` を呼ぶと、応答の `claims.sub` に dev-a の `sub` が入る（C12）。
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
-## 4. 時間で課金される額の大半は interface endpoint
-次の表は、2026-12-16 に Pricing API とスポット価格の履歴で引いた、東京の単価からの推定である。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
+## 4. 時間で課金されるのは VM、Elastic IP、EBS だけ
+次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。Elastic IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
 | EC2 t3a.small（スポット） | 2 | 0.019 ドル（変動する） |
-| interface endpoint | 5 | 0.070 ドル |
+| Elastic IP（パブリック IPv4） | 2 | 0.010 ドル |
 | EBS gp3 30 GB | 2 | 0.008 ドル |
-| 合計 | | 約 0.10 ドル（1 日約 2.3 ドル） |
+| 合計 | | 約 0.04 ドル（1 日約 0.9 ドル） |
 
-ほかに、Secrets Manager のシークレット（約 6 個）が、1 個あたり月 0.40 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
+ほかに、Secrets Manager のシークレット（利用者ごとに 2 個と、credential provider の分。合わせて約 6 個）が、1 個あたり月 0.40 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
 
-消すときは、次を実行する。S3 と EFS と Cognito は、スタックと一緒に中身ごと消える。
+消すときは、次を実行する。S3、EFS、Cognito、ロググループは、スタックと一緒に中身ごと消える。スクリプトが作ったシークレットと SSM のパラメーターは、CloudFormation の管理外なので、手で消す。
 
 ```sh
 npx cdk destroy --all
 for u in dev-a dev-b; do
   aws secretsmanager delete-secret --region ap-northeast-1 --secret-id gekko18/$u/password --force-delete-without-recovery
+  aws ssm delete-parameter --region ap-northeast-1 --name /gekko18/$u/owner-sub
 done
 ```
 
@@ -88,17 +90,25 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 
 | 点 | PoC | 設計書 |
 |---|---|---|
-| Cognito の MFA | なし | TOTP で必須 |
+| Cognito の MFA | なし | 本番で必須（4-1） |
 | 推論のモデル | Claude Haiku 4.5（主は `jp.` の推論プロファイル、予備は `global.`） | 用途で選ぶ |
-| パッケージとイメージの取得 | CodeArtifact と ECR の endpoint を置かない。ソフトは S3 から入れ、試験用のイメージは `docker load` で入れる | CodeArtifact と ECR（4-5） |
-| CloudWatch Logs の endpoint | 置かない。VM のログは VM の中に残る | 置く（4-5） |
-| S3 のゲートウェイ型 endpoint | ポリシーで行き先のバケットを限らない | 限る |
 | AZ | 1 つ | 複数 |
+| Cedar の「A だけに許す」（C9） | ユーザー名のタグで書く | 照合のキーは `sub`（4-2） |
 
 ## 6. つまずきやすい点
-- **ケースのための設定の切り替え:** C6 はアクセストークンの有効期間を 5 分にして確かめる（`-c gekko:accessTokenMinutes=5`）。C10 は、止める利用者の `sub` を `-c gekko:blockedSub=<sub>` で渡す。どちらも `npx cdk deploy --all` で反映する。
-- **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作り、`client_id` と `client_secret` を JSON で持つシークレットを Secrets Manager に置く。その名前を `gekko:githubSecretName` に入れてデプロイし、出力 `GithubCallbackUrl` を OAuth アプリのコールバック URL に登録する。
+- **ケースのための設定の切り替え:** `-c` で値を渡し、`npx cdk deploy --all` で反映する。
+
+| ケース | 渡す値 |
+|---|---|
+| C6 | アクセストークンの有効期間を 5 分にする（`gekko:accessTokenMinutes=5`） |
+| C10 | 止める利用者の `sub` を渡す（`gekko:blockedSub=<sub>`） |
+| C42 | `aws___run_script` を forbid する（`gekko:forbidAwsRunScript=true`） |
+
+- **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は文書で確かめておらず、既定は `aws-mcp` にした。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直し、使った名前を記録に書く（検証計画の制約）。
+- **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作り、`client_id` と `client_secret` を JSON で持つシークレットを Secrets Manager に置く。その名前を `gekko:githubSecretName` に入れてデプロイすると、Consent portal もできる。出力 `GithubCallbackUrl` を、OAuth アプリのコールバック URL に登録する。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
+- **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
-- **VM の起動処理が止まる:** `artifacts/` にソフトがないと、`bootstrap.sh` は 10 分待って失敗する。`stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
-- **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
+- **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
+- **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。
+- **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。終了のイベントで、その利用者のリフレッシュトークンは失効する（C37）。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
 - **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、認証情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。
