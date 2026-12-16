@@ -83,6 +83,9 @@ install -d -m 755 /usr/local/lib/gekko
 install -m 644 $VM/tokenproxy.py /usr/local/lib/gekko/
 install -m 644 $VM/nginx.conf /etc/nginx/nginx.conf
 install -m 644 $VM/systemd/*.service /etc/systemd/system/
+# ブラウザの接続が切れてから、この秒数で code-server が終了し、VM も終了する（設計書 4-3）
+echo "CODE_SERVER_IDLE_TIMEOUT_SECONDS=$(c idle_timeout_seconds)" > /etc/gekko/code-server.env
+chmod 644 /etc/gekko/code-server.env
 systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 

@@ -51,6 +51,8 @@ export class DevEnvStack extends Stack {
       securityGroup: sg,
       blockDevices: [{ deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(30, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3 }) }],
       userDataCausesReplacement: true,
+      // VM の中からの shutdown は終了（terminate）にする。code-server が止まると VM を消す（設計書 4-3）
+      instanceInitiatedShutdownBehavior: ec2.InstanceInitiatedShutdownBehavior.TERMINATE,
     });
     // IMDSv2 を必須にし、ホップ数を 1 にする（起動テンプレートを使うので CDK の requireImdsv2 は使わない）。
     // VM の上のプロセスは IMDS からロールの認証情報を読める（設計書 6 章の 5 行目、C31）ので、ロールは最小にする
@@ -142,6 +144,7 @@ export class DevEnvStack extends Stack {
         scopes: `openid ${identity.gatewayScope} ${identity.whoamiScope}`,
         efs_id: network.fileSystem.fileSystemId,
         efs_ap_id: base.accessPoint.accessPointId,
+        idle_timeout_seconds: cfg.idleTimeoutMinutes * 60,
       }),
     });
 

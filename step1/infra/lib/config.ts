@@ -29,6 +29,8 @@ export interface PocConfig {
   readonly instanceType: string;
   /** VM をスポット（1 回限り、回収されたら終了）で起動するか。 */
   readonly spot: boolean;
+  /** ブラウザの接続が切れてから code-server が終了し、VM が消えるまでの分（2 以上）。 */
+  readonly idleTimeoutMinutes: number;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -36,6 +38,13 @@ export interface PocConfig {
 }
 
 export function readConfig(app: App): PocConfig {
+  const cfg = read(app);
+  // code-server は 60 秒以下の値を受け付けず、起動に失敗する（そのまま VM も終了する）
+  if (!(cfg.idleTimeoutMinutes >= 2)) throw new Error('gekko:idleTimeoutMinutes must be 2 or more');
+  return cfg;
+}
+
+function read(app: App): PocConfig {
   const get = (k: string, d = ''): string => String(app.node.tryGetContext(`gekko:${k}`) ?? d);
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
   return {
@@ -54,6 +63,7 @@ export function readConfig(app: App): PocConfig {
     forbidAwsRunScript: get('forbidAwsRunScript', 'false') === 'true',
     instanceType: get('instanceType', 't3a.small'),
     spot: get('spot', 'true') !== 'false',
+    idleTimeoutMinutes: Number(get('idleTimeoutMinutes', '30')),
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

@@ -110,5 +110,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。
+- **ブラウザを閉じた:** code-server への接続がなくなってから 30 分（`gekko:idleTimeoutMinutes`）で、code-server が終了し、VM も終了する。数え始めは code-server の起動時からなので、デプロイの後もこの時間内に `SiteUrl` を開く。タブを開いている間は終了しないので、AI に長い作業を任せるときはタブを閉じない。
+- **code-server が止まった:** VM は自分で終了する。端末の Claude Code も一緒に止まるので、残す理由がないためである。VM の中で再起動（`reboot`）しても終了する。調べるために残したいときは、先に `sudo touch /etc/gekko/keep-vm` を実行する。作り直しは、次の項目の手順と同じである。
 - **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。終了のイベントで、その利用者のリフレッシュトークンは失効する（C37）。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
 - **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、認証情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。

@@ -16,6 +16,7 @@
     "gekko:forbidAwsRunScript": "false",
     "gekko:instanceType": "t3a.small",
     "gekko:spot": "true",
+    "gekko:idleTimeoutMinutes": 30,
     "@aws-cdk/core:defaultCrossStackReferences": "strong"
   }
 }
