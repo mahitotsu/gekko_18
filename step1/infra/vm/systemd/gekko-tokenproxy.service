@@ -1,0 +1,15 @@
+[Unit]
+Description=gekko18 token proxy (adds the Cognito token on the way to the gateways)
+After=network-online.target
+[Service]
+User=tokenproxy
+Group=tokenproxy
+ExecStart=/usr/bin/python3 /usr/local/lib/gekko/tokenproxy.py
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/etc/tokenproxy
+[Install]
+WantedBy=multi-user.target

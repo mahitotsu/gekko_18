@@ -1,0 +1,30 @@
+{
+  "kind": "grid",
+  "title": "段階 1 の EC2 の中（OS のユーザーで分ける）",
+  "desc": "開発者は code-server の端末で Claude Code を起動する。Claude Code は開発者のユーザーで動き、開発者と同じファイルとコマンドを使える。Gateway への要求は、127.0.0.1 で待つトークンの代理に送る。トークンの代理は開発者と別の OS ユーザー（tokenproxy）で動き、Gateway への要求にトークンを付ける。git とパッケージの取得は、Gateway を通らずに HTTPS で外へ出る。",
+  "nodes": [
+    { "id": "cf", "row": 0, "col": 0, "lines": ["CloudFront", "VPC origin"] },
+    { "id": "ide", "row": 1, "col": 0, "lines": ["認証プロキシと code-server", "認証プロキシは root、code-server は開発者で動く"], "colSpan": 2 },
+    { "id": "ai", "row": 2, "col": 0, "lines": ["Claude Code", "開発者のユーザーで動く"], "cls": "k1" },
+    { "id": "docker", "row": 2, "col": 1, "lines": ["rootless Docker", "開発者のユーザーで動く"] },
+    { "id": "tproxy", "row": 3, "col": 0, "lines": ["トークンの代理", "tokenproxy ユーザーでトークンを持つ"] },
+    { "id": "net", "row": 3, "col": 2, "lines": ["インターネット", "git、パッケージ（HTTPS）"] },
+    { "id": "gw", "row": 4, "col": 0, "lines": ["AgentCore Gateway", "推論用と MCP 用"], "cls": "k2" }
+  ],
+  "groups": [
+    { "label": "開発者ごとの EC2", "nodes": ["ide", "ai", "docker", "tproxy"] }
+  ],
+  "edges": [
+    { "from": "cf", "to": "ide", "label": "認証して届ける" },
+    { "from": "ide", "to": "ai", "label": "端末で起動する" },
+    { "from": "ide", "to": "docker", "label": "端末から使う" },
+    { "from": "ai", "to": "tproxy", "label": "127.0.0.1 に送る" },
+    { "from": "ai", "to": "net", "label": "clone、push", "dashed": true },
+    { "from": "tproxy", "to": "gw", "label": "トークンを付けて送る" }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "AI が動く場所" },
+    { "cls": "k2", "name": "統制が効く出口" }
+  ],
+  "note": "AI は開発者が読めるファイルを読める。トークンは tokenproxy ユーザーだけが持つ。破線は Gateway を通らない通信。"
+}

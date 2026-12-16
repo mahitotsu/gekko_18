@@ -1,0 +1,18 @@
+{
+  "app": "npx tsx bin/poc.ts",
+  "context": {
+    "gekko:users": "dev-a,dev-b",
+    "gekko:accessTokenMinutes": 60,
+    "gekko:inferenceConnector": "bedrock-runtime",
+    "gekko:primaryModel": "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "gekko:fallbackModel": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "gekko:oboActorToken": "M2M",
+    "gekko:oboAudience": "whoami",
+    "gekko:blockedSub": "",
+    "gekko:githubSecretName": "",
+    "gekko:githubTools": "get_me",
+    "gekko:instanceType": "t3a.small",
+    "gekko:spot": "true",
+    "@aws-cdk/core:defaultCrossStackReferences": "strong"
+  }
+}

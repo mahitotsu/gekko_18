@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "gekko": { "type": "http", "url": "http://host.box.internal:4260/mcp" }
+  }
+}

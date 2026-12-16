@@ -1,0 +1,41 @@
+{
+  "kind": "grid",
+  "title": "段階 1 の全体構成（EC2 → Gateway → Identity）",
+  "desc": "開発者は CloudFront を通して自分の EC2 の code-server を開く。EC2 は Elastic IP でインターネットに出る。推論とツールの呼び出しは 2 つの AgentCore Gateway を通り、Gateway は Elastic IP 以外からの呼び出しを拒否する。上流の資格情報は AgentCore Identity が持つ。git とパッケージの取得は Gateway を通らずに HTTPS で外へ出る。段階 1 では、この経路の宛先を限らない。",
+  "nodes": [
+    { "id": "dev", "row": 0, "col": 1, "lines": ["開発者", "手元のブラウザ"], "shape": "actor" },
+    { "id": "cognito", "row": 1, "col": 0, "lines": ["Cognito", "利用者 ID の正本"] },
+    { "id": "cf", "row": 1, "col": 1, "lines": ["CloudFront", "VPC origin"] },
+    { "id": "model", "row": 1, "col": 3, "lines": ["Bedrock", "モデル"] },
+    { "id": "efs", "row": 2, "col": 0, "lines": ["EFS", "作業を残す領域"], "shape": "store" },
+    { "id": "vm", "row": 2, "col": 1, "lines": ["開発者ごとの EC2", "Elastic IP で外に出る"], "cls": "k1" },
+    { "id": "infgw", "row": 2, "col": 3, "lines": ["推論用 Gateway", "フォールバックつき"], "cls": "k2" },
+    { "id": "net", "row": 3, "col": 1, "lines": ["インターネット", "GitHub、パッケージ、ほかの HTTPS"] },
+    { "id": "mcpgw", "row": 3, "col": 2, "lines": ["MCP 用 Gateway", "Cedar で既定拒否"], "cls": "k2" },
+    { "id": "identity", "row": 4, "col": 2, "lines": ["AgentCore Identity", "上流の資格情報"] },
+    { "id": "consent", "row": 5, "col": 2, "lines": ["同意の戻り先", "3LO の同意後にブラウザが来る"] },
+    { "id": "tools", "row": 5, "col": 3, "lines": ["MCP サーバー", "自社と GitHub など"] }
+  ],
+  "groups": [
+    { "label": "開発 VPC", "nodes": ["vm", "efs"] },
+    { "label": "AgentCore", "nodes": ["infgw", "mcpgw", "identity"] }
+  ],
+  "edges": [
+    { "from": "dev", "to": "cf", "label": "IDE を開く" },
+    { "from": "dev", "to": "cognito", "label": "サインインする" },
+    { "from": "cf", "to": "vm", "label": "VM に届ける" },
+    { "from": "vm", "to": "efs" },
+    { "from": "vm", "to": "infgw", "label": "推論を頼む" },
+    { "from": "vm", "to": "mcpgw", "label": "ツールを呼ぶ" },
+    { "from": "vm", "to": "net", "label": "git とパッケージ", "dashed": true },
+    { "from": "infgw", "to": "model", "label": "Gateway の権限で呼ぶ" },
+    { "from": "mcpgw", "to": "identity", "label": "資格情報を取る" },
+    { "from": "mcpgw", "to": "tools", "label": "主体を付けて呼ぶ" },
+    { "from": "consent", "to": "identity", "label": "同意を本人に結び付ける" }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "AI が動く場所" },
+    { "cls": "k2", "name": "統制が効く出口" }
+  ],
+  "note": "矢印は要求の向き。破線は Gateway を通らない通信で、段階 1 では宛先を限らない。"
+}
