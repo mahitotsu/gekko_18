@@ -1,0 +1,154 @@
+{
+  "kind": "grid",
+  "title": "AI がほかの利用者を名乗れない箇所と、柱 2 の外の経路",
+  "desc": "Gateway を通る呼び出しでは、トークンプロキシが AI の Authorization を付け替え、Gateway が Cognito の署名を検証し、下流の MCP サーバーや外部 SaaS には Gateway が交換・付与した ID だけが届く。git の認証情報と IMDS は Gateway を通らない経路で、AI は開発者や VM のロールとして動ける。",
+  "nodes": [
+    {
+      "id": "ai",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "AI",
+        "dev ユーザー"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "tp",
+      "row": 0,
+      "col": 1,
+      "lines": [
+        "トークンプロキシ",
+        "付け替える"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "gw",
+      "row": 0,
+      "col": 2,
+      "lines": [
+        "Gateway",
+        "署名を検証する"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "mcp",
+      "row": 0,
+      "col": 3,
+      "lines": [
+        "MCP サーバー、SaaS",
+        "付けた ID だけ信じる"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "cred",
+      "row": 1,
+      "col": 1,
+      "lines": [
+        "git の認証情報",
+        "ホームにある"
+      ]
+    },
+    {
+      "id": "gh",
+      "row": 1,
+      "col": 3,
+      "lines": [
+        "GitHub",
+        "開発者として"
+      ]
+    },
+    {
+      "id": "imds",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "IMDS",
+        "ロールの認証情報"
+      ]
+    },
+    {
+      "id": "aws",
+      "row": 2,
+      "col": 3,
+      "lines": [
+        "AWS の API",
+        "VM のロールとして"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "label": "柱 2 の中（Gateway を通る）",
+      "nodes": [
+        "tp",
+        "gw",
+        "mcp"
+      ]
+    },
+    {
+      "label": "柱 2 の外（Gateway を通らない）",
+      "nodes": [
+        "cred",
+        "gh",
+        "imds",
+        "aws"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "ai",
+      "to": "tp",
+      "label": "呼ぶ"
+    },
+    {
+      "from": "tp",
+      "to": "gw",
+      "label": "トークン"
+    },
+    {
+      "from": "gw",
+      "to": "mcp",
+      "label": "ID を付ける"
+    },
+    {
+      "from": "ai",
+      "to": "cred",
+      "label": "読める",
+      "dashed": true
+    },
+    {
+      "from": "cred",
+      "to": "gh",
+      "label": "どこでも使える",
+      "dashed": true
+    },
+    {
+      "from": "ai",
+      "to": "imds",
+      "label": "読める",
+      "dashed": true
+    },
+    {
+      "from": "imds",
+      "to": "aws",
+      "label": "呼べる",
+      "dashed": true
+    }
+  ],
+  "legend": [
+    {
+      "cls": "k1",
+      "name": "AI"
+    },
+    {
+      "cls": "k2",
+      "name": "ID を確かめる箇所"
+    }
+  ],
+  "note": "破線は Gateway を通らない経路で、止めない（6 章）。"
+}

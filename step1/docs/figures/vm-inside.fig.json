@@ -1,30 +1,33 @@
 {
   "kind": "grid",
   "title": "段階 1 の EC2 の中（OS のユーザーで分ける）",
-  "desc": "開発者は code-server のターミナルで Claude Code を起動する。Claude Code は開発者のユーザーで動き、開発者と同じファイルとコマンドを使える。Gateway へのリクエストは、127.0.0.1 で待つトークンプロキシに送る。トークンプロキシは開発者と別の OS ユーザー（tokenproxy）で動き、Gateway へのリクエストにトークンを付ける。git とパッケージの取得は、Gateway を通らずに HTTPS で外へ出る。",
+  "desc": "nginx は、サインインと callback（/_auth/）をトークンプロキシに転送し、セッションをトークンプロキシに確かめさせる。開発者は code-server のターミナルで Claude Code を起動する。Claude Code は dev ユーザーで動き、開発者と同じファイルとコマンドを使える。Gateway へのリクエストは、127.0.0.1 で待つトークンプロキシに送る。トークンプロキシは dev と別の OS ユーザー（tokenproxy）で動き、Gateway へのリクエストにトークンを付ける。トークンプロキシはサインインの受け口も兼ね、Cognito でトークンを得て取り直し、メモリーにだけ持つ。Cognito から VM へつなぐ通信はなく、トークンは要求への応答で返り、callback はブラウザが CloudFront を経て届ける。AI は開発者が読めるファイルを読める。git とパッケージの取得は、Gateway を通らずに HTTPS で外へ出る。",
   "nodes": [
-    { "id": "cf", "row": 0, "col": 0, "lines": ["CloudFront", "VPC オリジン"] },
-    { "id": "ide", "row": 1, "col": 0, "lines": ["認証プロキシと code-server", "認証プロキシは root、code-server は開発者で動く"], "colSpan": 2 },
-    { "id": "ai", "row": 2, "col": 0, "lines": ["Claude Code", "開発者のユーザーで動く"], "cls": "k1" },
-    { "id": "docker", "row": 2, "col": 1, "lines": ["rootless Docker", "開発者のユーザーで動く"] },
-    { "id": "tproxy", "row": 3, "col": 0, "lines": ["トークンプロキシ", "tokenproxy ユーザーでトークンを持つ"] },
-    { "id": "net", "row": 3, "col": 2, "lines": ["インターネット", "git、パッケージ（HTTPS）"] },
-    { "id": "gw", "row": 4, "col": 0, "lines": ["AgentCore Gateway", "推論用と MCP 用"], "cls": "k2" }
+    { "id": "cf", "row": 0, "col": 1, "lines": ["CloudFront", "VPC オリジン"] },
+    { "id": "ide", "row": 1, "col": 1, "lines": ["nginx と code-server", "code-server は dev で動く"], "colSpan": 2 },
+    { "id": "ai", "row": 2, "col": 1, "lines": ["Claude Code", "dev ユーザーで動く"], "cls": "k1" },
+    { "id": "docker", "row": 3, "col": 1, "lines": ["rootless Docker", "dev ユーザーで動く"] },
+    { "id": "tproxy", "row": 2, "col": 2, "lines": ["トークンプロキシ", "127.0.0.1 で待つ"] },
+    { "id": "net", "row": 2, "col": 0, "lines": ["インターネット", "clone、push、パッケージ"] },
+    { "id": "cognito", "row": 2, "col": 3, "lines": ["Cognito", "トークンを発行する"] },
+    { "id": "gw", "row": 4, "col": 2, "lines": ["AgentCore Gateway", "推論用と MCP 用"], "cls": "k2" }
   ],
   "groups": [
     { "label": "開発者ごとの EC2", "nodes": ["ide", "ai", "docker", "tproxy"] }
   ],
   "edges": [
-    { "from": "cf", "to": "ide", "label": "認証して届ける" },
+    { "from": "cf", "to": "ide", "label": "届ける" },
     { "from": "ide", "to": "ai", "label": "ターミナルで起動する" },
-    { "from": "ide", "to": "docker", "label": "ターミナルから使う" },
-    { "from": "ai", "to": "tproxy", "label": "127.0.0.1 に送る" },
-    { "from": "ai", "to": "net", "label": "clone、push", "dashed": true },
+    { "from": "ide", "to": "tproxy", "label": "サインインを任せる" },
+    { "from": "ai", "to": "docker", "label": "使う" },
+    { "from": "ai", "to": "tproxy" },
+    { "from": "ai", "to": "net", "dashed": true },
+    { "from": "tproxy", "to": "cognito" },
     { "from": "tproxy", "to": "gw", "label": "トークンを付けて送る" }
   ],
   "legend": [
     { "cls": "k1", "name": "AI が動く場所" },
     { "cls": "k2", "name": "統制が効く出口" }
   ],
-  "note": "AI は開発者が読めるファイルを読める。トークンは tokenproxy ユーザーだけが持つ。破線は Gateway を通らない通信。"
+  "note": "矢印は要求の向きで、応答は逆に戻る。callback はブラウザが CloudFront を経て届ける。破線は AI が Gateway を通さずに行う通信。"
 }

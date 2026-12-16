@@ -1,0 +1,142 @@
+{
+  "kind": "sequence",
+  "title": "Gateway 用トークンの一生（サインインから VM の終了まで）",
+  "desc": "開発者のブラウザは Cognito でサインインし、callback でトークンプロキシにコードを届ける。トークンプロキシはコードをトークンに換え、sub を所有者と照合してからメモリーにだけ持つ。AI からのリクエストでは Authorization を捨ててトークンを付け替え、Gateway が署名を検証する。期限の前にはトークンプロキシが取り直す。VM が終了すると、VM の管理が AdminUserGlobalSignOut でリフレッシュトークンを失効させる。",
+  "participants": [
+    {
+      "id": "br",
+      "name": "開発者",
+      "sub": "ブラウザ"
+    },
+    {
+      "id": "tp",
+      "name": "トークンプロキシ",
+      "sub": "tokenproxy",
+      "cls": "k1"
+    },
+    {
+      "id": "cog",
+      "name": "Cognito"
+    },
+    {
+      "id": "gw",
+      "name": "Gateway",
+      "cls": "k2"
+    },
+    {
+      "id": "mgr",
+      "name": "VM の管理",
+      "sub": "VM の外"
+    }
+  ],
+  "items": [
+    {
+      "note": {
+        "over": [
+          "br",
+          "tp"
+        ],
+        "text": "1. サインイン"
+      }
+    },
+    {
+      "from": "br",
+      "to": "tp",
+      "label": "IDE を開く"
+    },
+    {
+      "from": "tp",
+      "to": "br",
+      "label": "Cognito へ転送",
+      "type": "return"
+    },
+    {
+      "from": "br",
+      "to": "cog",
+      "label": "サインインする"
+    },
+    {
+      "from": "cog",
+      "to": "br",
+      "label": "コードを付けて戻す",
+      "type": "return"
+    },
+    {
+      "from": "br",
+      "to": "tp",
+      "label": "callback（コード）"
+    },
+    {
+      "from": "tp",
+      "to": "cog",
+      "label": "コードを換える"
+    },
+    {
+      "from": "cog",
+      "to": "tp",
+      "label": "2 つのトークン",
+      "type": "return"
+    },
+    {
+      "from": "tp",
+      "to": "tp",
+      "label": "sub を照合しメモリーに持つ",
+      "type": "self"
+    },
+    {
+      "note": {
+        "over": [
+          "tp",
+          "gw"
+        ],
+        "text": "2. Claude Code が 127.0.0.1 に送る"
+      }
+    },
+    {
+      "from": "tp",
+      "to": "gw",
+      "label": "付け替えて送る"
+    },
+    {
+      "from": "gw",
+      "to": "gw",
+      "label": "署名を検証する",
+      "type": "self"
+    },
+    {
+      "note": {
+        "over": [
+          "tp",
+          "cog"
+        ],
+        "text": "3. 期限の 2 分前"
+      }
+    },
+    {
+      "from": "tp",
+      "to": "cog",
+      "label": "取り直す"
+    },
+    {
+      "from": "cog",
+      "to": "tp",
+      "label": "新しいトークン",
+      "type": "return"
+    },
+    {
+      "note": {
+        "over": [
+          "cog",
+          "mgr"
+        ],
+        "text": "4. EC2 が terminated になった"
+      }
+    },
+    {
+      "from": "mgr",
+      "to": "cog",
+      "label": "失効させる"
+    }
+  ],
+  "note": "実線は呼び出し、破線は戻り。ブラウザの要求は nginx を経て届く。4 は AdminUserGlobalSignOut で、アクセストークンは期限まで残る。"
+}

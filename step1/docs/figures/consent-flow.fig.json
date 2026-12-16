@@ -1,0 +1,29 @@
+{
+  "kind": "sequence",
+  "title": "3LO の同意を Consent portal で受ける流れ",
+  "desc": "前もって同意するときは、開発者がポータルに Cognito でサインインし、GitHub で同意する。途中で同意するときは、AI のツールの呼び出しに認可 URL が返り、開発者が同意する。どちらも最後にポータルが CompleteResourceTokenAuth を呼び、Identity は同意した人とツールを呼んだ人が同じときだけトークンを保管する。",
+  "participants": [
+    { "id": "dev", "name": "開発者", "sub": "ブラウザ" },
+    { "id": "ai", "name": "AI", "sub": "Gateway 経由", "cls": "k1" },
+    { "id": "portal", "name": "Consent portal", "cls": "k2" },
+    { "id": "cog", "name": "Cognito" },
+    { "id": "idn", "name": "Identity" },
+    { "id": "gh", "name": "GitHub" }
+  ],
+  "items": [
+    { "note": { "over": ["dev", "gh"], "text": "A. 前もって同意する" } },
+    { "from": "dev", "to": "portal", "label": "ポータルを開く" },
+    { "from": "portal", "to": "cog", "label": "開発者を認証する" },
+    { "from": "portal", "to": "idn", "label": "認可 URL を求める" },
+    { "from": "dev", "to": "gh", "label": "GitHub で同意する" },
+    { "note": { "over": ["dev", "gh"], "text": "B. 途中で同意する" } },
+    { "from": "ai", "to": "idn", "label": "未接続のツールを呼ぶ" },
+    { "from": "idn", "to": "ai", "label": "認可 URL", "type": "return" },
+    { "from": "dev", "to": "gh", "label": "認可 URL で同意する" },
+    { "note": { "over": ["dev", "gh"], "text": "A と B の共通: ブラウザはポータルに戻る" } },
+    { "from": "gh", "to": "idn", "label": "認可コード" },
+    { "from": "portal", "to": "idn", "label": "CompleteResourceTokenAuth" },
+    { "from": "idn", "to": "idn", "label": "同じ人なら保管する", "type": "self" }
+  ],
+  "note": "実線は呼び出し、破線は戻り。B のポータルでの認証は A と同じなので省いた。"
+}

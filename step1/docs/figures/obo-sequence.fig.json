@@ -1,12 +1,12 @@
 {
   "kind": "sequence",
   "title": "OBO で開発者の ID を MCP サーバーまで届ける流れ",
-  "desc": "開発者のユーザーで動く AI は、127.0.0.1 で待つトークンプロキシにツールの呼び出しを渡す。開発者と別の OS ユーザーで動くトークンプロキシが、開発者の Cognito JWT を付けて MCP 用 Gateway を呼ぶ。Gateway は Policy で許可を判定し、Identity を通して Cognito でトークンを交換する。MCP サーバーは、開発者を sub に、Gateway を act に持つ、自分宛ての JWT を受け取る。",
+  "desc": "dev ユーザーで動く AI は、127.0.0.1 で待つトークンプロキシにツールの呼び出しを渡す。dev と別の OS ユーザーで動くトークンプロキシが、開発者の Cognito JWT を付けて MCP 用 Gateway を呼ぶ。Gateway は Policy で許可を判定し、Identity を通して Cognito でトークンを交換する。MCP サーバーは、開発者を sub に、Gateway を act に持つ、自分宛ての JWT を受け取る。",
   "participants": [
     {
       "id": "ai",
       "name": "AI エージェント",
-      "sub": "開発者のユーザー",
+      "sub": "dev ユーザー",
       "cls": "k1"
     },
     {

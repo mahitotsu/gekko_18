@@ -1,0 +1,157 @@
+{
+  "kind": "grid",
+  "title": "段階 1 のネットワークの制限（受信、送信、Gateway の入口）",
+  "desc": "受信は CloudFront の VPC オリジンからだけ許し、ほかの開発者の VM からの受信は拒否する。送信は HTTPS をどこへでも、EFS を VPC の中へ許す。DNS Firewall は許可したドメインだけを名前解決する。Gateway は、開発者の VM の Elastic IP 以外からの呼び出しを拒否する。",
+  "nodes": [
+    {
+      "id": "dev",
+      "row": 0,
+      "col": 1,
+      "lines": [
+        "開発者",
+        "手元のブラウザ"
+      ],
+      "shape": "actor"
+    },
+    {
+      "id": "pc",
+      "row": 3,
+      "col": 3,
+      "lines": [
+        "VM の外",
+        "手元の PC など"
+      ]
+    },
+    {
+      "id": "cf",
+      "row": 1,
+      "col": 1,
+      "lines": [
+        "CloudFront",
+        "VPC オリジン"
+      ]
+    },
+    {
+      "id": "other",
+      "row": 2,
+      "col": 0,
+      "lines": [
+        "開発者 B の VM",
+        "Elastic IP"
+      ]
+    },
+    {
+      "id": "vm",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "開発者 A の VM",
+        "Elastic IP"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "gw",
+      "row": 2,
+      "col": 3,
+      "lines": [
+        "Gateway",
+        "VM の Elastic IP だけ許可"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "efs",
+      "row": 3,
+      "col": 0,
+      "lines": [
+        "EFS",
+        "A のアクセスポイント"
+      ],
+      "shape": "store"
+    },
+    {
+      "id": "dns",
+      "row": 3,
+      "col": 1,
+      "lines": [
+        "DNS Firewall",
+        "許可したドメインだけ"
+      ]
+    },
+    {
+      "id": "net",
+      "row": 1,
+      "col": 3,
+      "lines": [
+        "インターネット",
+        "GitHub、パッケージ、任意の宛先"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "label": "開発 VPC",
+      "nodes": [
+        "other",
+        "vm",
+        "efs",
+        "dns"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "dev",
+      "to": "cf",
+      "label": "IDE を開く"
+    },
+    {
+      "from": "cf",
+      "to": "vm",
+      "label": "受信はここからだけ"
+    },
+    {
+      "from": "other",
+      "to": "vm",
+      "label": "拒否",
+      "dotted": true
+    },
+    {
+      "from": "vm",
+      "to": "efs",
+      "label": "TCP 2049"
+    },
+    {
+      "from": "vm",
+      "to": "dns",
+      "label": "名前解決"
+    },
+    {
+      "from": "vm",
+      "to": "net",
+      "label": "TCP 443 はどこへでも"
+    },
+    {
+      "from": "vm",
+      "to": "gw"
+    },
+    {
+      "from": "pc",
+      "to": "gw",
+      "label": "拒否",
+      "dotted": true
+    }
+  ],
+  "legend": [
+    {
+      "cls": "k1",
+      "name": "制限を受ける VM"
+    },
+    {
+      "cls": "k2",
+      "name": "Gateway の入口"
+    }
+  ],
+  "note": "点線は止める通信。Gateway は共有なので、B の VM の Elastic IP からも呼べる。"
+}
