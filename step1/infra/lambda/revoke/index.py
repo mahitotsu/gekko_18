@@ -28,7 +28,12 @@ def handler(event, _context):
         return {"skipped": f"{instance_id} is not a {PROJECT} VM"}
     owner = tags["Owner"]
     sub = ssm.get_parameter(Name=f"{PARAM_PREFIX}/{owner}/owner-sub")["Parameter"]["Value"]
-    # Username には sub も指定できる。ユーザー名は作り直すと別人でも同じ値になるので、sub で指定する
-    idp.admin_user_global_sign_out(UserPoolId=POOL_ID, Username=sub)
+    # 利用者は sub で特定する。ユーザー名は作り直すと別人でも同じ値になるので、タグの値をそのまま使わない。
+    # Username に sub を直接渡せるのはプールの設定による（API リファレンス）ので、sub で今のユーザー名を引いてから呼ぶ
+    users = idp.list_users(UserPoolId=POOL_ID, Filter=f'sub = "{sub}"', Limit=1)["Users"]
+    if not users:
+        print(f"owner of {instance_id} ({owner}) no longer exists; nothing to revoke", flush=True)
+        return {"skipped": f"no user with the recorded sub of {owner}"}
+    idp.admin_user_global_sign_out(UserPoolId=POOL_ID, Username=users[0]["Username"])
     print(f"revoked refresh tokens of the owner of {instance_id} ({owner})", flush=True)
     return {"revoked": owner}

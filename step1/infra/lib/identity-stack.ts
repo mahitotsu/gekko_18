@@ -107,7 +107,7 @@ export class IdentityStack extends Stack {
       resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/*/owner-sub`],
     }));
     revoke.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['cognito-idp:AdminUserGlobalSignOut'],
+      actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminUserGlobalSignOut'],
       resources: [this.userPool.userPoolArn],
     }));
     new events.Rule(this, 'VmTerminated', {

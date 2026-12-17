@@ -79,7 +79,9 @@ export class DevEnvStack extends Stack {
     instance.userData.addCommands(
       'set -euxo pipefail',
       'install -d -m 700 /opt/gekko',
-      `aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/`,
+      // 読み取りの権限（VmReads）は VM と並行して付くので、間に合うまで繰り返す
+      `for i in $(seq 1 60); do aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/ && break; sleep 10; done`,
+      'test -f /opt/gekko/vm/bootstrap.sh',
       `GEKKO_USER=${user} GEKKO_REGION=${this.region} GEKKO_PARAM=${paramName} GEKKO_OWNER_SUB_PARAM=${ownerSubParam} ` +
         `GEKKO_GATEWAY_PARAMS=${cfg.paramPrefix}/gateway ` +
         `GEKKO_BUCKET=${network.artifactBucket.bucketName} bash /opt/gekko/vm/bootstrap.sh > /var/log/gekko-bootstrap.log 2>&1`,
