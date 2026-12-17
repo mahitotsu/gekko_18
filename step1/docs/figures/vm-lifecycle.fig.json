@@ -1,0 +1,98 @@
+{
+  "kind": "state",
+  "title": "開発者の VM の状態（起動から終了まで）",
+  "desc": "VM は起動すると Cloud Map に登録され、起動処理が終わるとサインインを待つ。所有者がサインインすると、トークンプロキシがトークンをメモリーに持ち、使える状態になる。ブラウザの操作で無操作の計時は戻り、トークンプロキシを再起動するとサインイン待ちに戻る。無操作が 30 分続くか code-server が止まると終了し、終了で Cloud Map の登録が外れ、リフレッシュトークンが失効する。",
+  "states": [
+    {
+      "id": "start",
+      "row": 0,
+      "col": 0,
+      "shape": "initial"
+    },
+    {
+      "id": "boot",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "起動処理",
+        "entry / Cloud Map に登録"
+      ]
+    },
+    {
+      "id": "wait",
+      "row": 2,
+      "col": 0,
+      "lines": [
+        "サインイン待ち",
+        "トークンなし"
+      ]
+    },
+    {
+      "id": "use",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "使用中",
+        "トークンをメモリーに持つ"
+      ]
+    },
+    {
+      "id": "term",
+      "row": 3,
+      "col": 0,
+      "lines": [
+        "終了",
+        "entry / 登録を外し、失効させる"
+      ]
+    },
+    {
+      "id": "end",
+      "row": 4,
+      "col": 0,
+      "shape": "final"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "start",
+      "to": "boot"
+    },
+    {
+      "from": "boot",
+      "to": "wait",
+      "event": "起動処理が終わる"
+    },
+    {
+      "from": "wait",
+      "to": "use",
+      "event": "サインイン",
+      "guard": "sub が所有者"
+    },
+    {
+      "from": "use",
+      "to": "wait",
+      "event": "プロキシの再起動"
+    },
+    {
+      "from": "use",
+      "to": "use",
+      "event": "ブラウザの操作",
+      "action": "無操作の計時を戻す"
+    },
+    {
+      "from": "use",
+      "to": "term",
+      "event": "無操作 30 分、code-server の停止"
+    },
+    {
+      "from": "wait",
+      "to": "term",
+      "event": "無操作 30 分"
+    },
+    {
+      "from": "term",
+      "to": "end"
+    }
+  ],
+  "note": "上限時間とスポットの回収では、どの状態からも終了に移る。PoC では、起動を CDK が行う。"
+}
