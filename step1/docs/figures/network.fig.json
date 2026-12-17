@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "段階 1 のネットワークの制限（受信、送信、Gateway の入口）",
-  "desc": "受信は CloudFront の VPC オリジンからだけ許し、ほかの開発者の VM からの受信は拒否する。送信は HTTPS をどこへでも、EFS を VPC の中へ許す。DNS Firewall は許可したドメインだけを名前解決する。Gateway は、開発者の VM の Elastic IP 以外からの呼び出しを拒否する。",
+  "desc": "受信は、CloudFront の VPC オリジンである中継の nginx からだけ許し、ほかの開発者の VM からの受信は拒否する。送信は HTTPS をどこへでも、EFS を VPC の中へ許す。DNS Firewall は許可したドメインだけを名前解決する。Gateway は、開発者の VM の Elastic IP 以外からの呼び出しを拒否する。",
   "nodes": [
     {
       "id": "dev",
@@ -27,8 +27,8 @@
       "row": 1,
       "col": 1,
       "lines": [
-        "CloudFront",
-        "VPC オリジン"
+        "CloudFront と中継",
+        "中継が VPC オリジン"
       ]
     },
     {
@@ -109,7 +109,7 @@
     {
       "from": "cf",
       "to": "vm",
-      "label": "受信はここからだけ"
+      "label": "受信は中継からだけ"
     },
     {
       "from": "other",

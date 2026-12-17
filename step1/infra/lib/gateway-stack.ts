@@ -1,4 +1,4 @@
-import { CfnOutput, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -195,15 +195,44 @@ export class GatewayStack extends Stack {
           onBehalfOfTokenExchangeConfig: obo,
         } },
       });
-    const oboProvider = customProvider('Obo', identity.exchangeClient.userPoolClientId,
-      identity.exchangeClient.userPoolClientSecret.unsafeUnwrap(), {
+    // OBO と M2M のクライアントは、使う credential provider と同じスタックで作る。
+    // Identity スタックで作ると、シークレットがスタック間の Export（DescribeStacks で読める）に平文で出る
+    const whoamiRead = cognito.OAuthScope.resourceServer(identity.whoamiResource,
+      new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: '' }));
+    // OBO: Identity がこのクライアントで開発者のトークンを whoami 宛てに交換する。
+    // actor token（M2M）を取るため client credentials も許す。
+    const exchangeClient = new cognito.UserPoolClient(this, 'ExchangeClient', {
+      userPool: identity.userPool,
+      userPoolClientName: 'obo-exchange',
+      generateSecret: true,
+      authFlows: {},
+      oAuth: { flows: { clientCredentials: true }, scopes: [whoamiRead] },
+      accessTokenValidity: Duration.minutes(60),
+    });
+    (exchangeClient.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = [
+      'ALLOW_TOKEN_EXCHANGE_IMPERSONATION',
+      'ALLOW_TOKEN_EXCHANGE_DELEGATION',
+      'ALLOW_REFRESH_TOKEN_AUTH',
+    ];
+    // 手元の CloudFormation のスキーマが古く、トークン交換のフローを知らない（Cognito の文書には載っている）
+    acknowledge(exchangeClient, [{ id: 'CloudFormation-Validate::W3030', reason: 'ALLOW_TOKEN_EXCHANGE_* は Cognito の文書にある値' }]);
+    // 2LO（主体なし）と「2LO と利用者の文脈」で使うサービスのトークン
+    const m2mClient = new cognito.UserPoolClient(this, 'M2mClient', {
+      userPool: identity.userPool,
+      userPoolClientName: 'm2m',
+      generateSecret: true,
+      authFlows: {},
+      oAuth: { flows: { clientCredentials: true }, scopes: [whoamiRead] },
+    });
+
+    const oboProvider = customProvider('Obo', exchangeClient.userPoolClientId,
+      exchangeClient.userPoolClientSecret.unsafeUnwrap(), {
         grantType: 'TOKEN_EXCHANGE',
         tokenExchangeGrantTypeConfig: cfg.oboActorToken === 'M2M'
           ? { actorTokenContent: 'M2M', actorTokenScopes: [identity.whoamiScope] }
           : { actorTokenContent: cfg.oboActorToken },
       });
-    const m2mProvider = customProvider('M2m', identity.m2mClient.userPoolClientId,
-      identity.m2mClient.userPoolClientSecret.unsafeUnwrap());
+    const m2mProvider = customProvider('M2m', m2mClient.userPoolClientId, m2mClient.userPoolClientSecret.unsafeUnwrap());
 
     // ---------------- MCP 用 Gateway ----------------
     const engine = new agentcore.CfnPolicyEngine(this, 'PolicyEngine', {

@@ -1,6 +1,4 @@
 import { CfnOutput, Duration, Stack, StackProps, Tags } from 'aws-cdk-lib';
-import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
-import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -21,7 +19,7 @@ export interface DevEnvStackProps extends StackProps {
 }
 
 /**
- * 開発者 1 人分の環境: VM、CloudFront（VPC origin）、Cognito の web クライアント、VM が読む設定。
+ * 開発者 1 人分の環境: VM、Cognito の web クライアント、VM が読む設定。入口の CloudFront と中継は Front スタックにある。
  * VM は起動時に SSM の設定を読み、bootstrap.sh で中身を作る（vm/ を見よ）。
  */
 export class DevEnvStack extends Stack {
@@ -33,11 +31,12 @@ export class DevEnvStack extends Stack {
     // 所有者の sub。scripts/create-test-users.sh が利用者を作るときに書く（CloudFormation の管理外）
     const ownerSubParam = `${cfg.paramPrefix}/${user}/owner-sub`;
 
-    // 受信は CloudFront からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C21）。
+    // 受信は中継の nginx からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C21）。
     // 送信はプロトコルとポートだけで絞り、宛先は絞らない（設計書 4-5、6 章）
     const sg = new ec2.SecurityGroup(this, 'VmSg', { vpc: network.vpc, allowAllOutbound: false, description: `VM of ${user}` });
-    const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
-    sg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(80), 'CloudFront VPC origin');
+    sg.addIngressRule(network.relaySg, ec2.Port.tcp(80), 'Relay nginx');
+    // 開発者の入口。共通の CloudFront（Front スタック）が受け、中継が Host でこの VM に渡す（設計書 4-2）
+    const siteUrl = `https://${user}.${cfg.domain}`;
     sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'HTTPS to anywhere');
     sg.addEgressRule(ec2.Peer.ipv4(network.vpc.vpcCidrBlock), ec2.Port.tcp(2049), 'EFS');
 
@@ -77,6 +76,8 @@ export class DevEnvStack extends Stack {
     Tags.of(instance).add('Owner', user);
     Tags.of(instance).add('Name', `${cfg.prefix}-${user}`);
     instance.userData.addCommands(
+      // 起動時に site_url を設定に書くので、入口の URL が変わったら VM を入れ替える
+      `# site: ${siteUrl}`,
       'set -euxo pipefail',
       'install -d -m 700 /opt/gekko',
       // 読み取りの権限（VmReads）は VM と並行して付くので、間に合うまで繰り返す
@@ -87,20 +88,6 @@ export class DevEnvStack extends Stack {
         `GEKKO_BUCKET=${network.artifactBucket.bucketName} bash /opt/gekko/vm/bootstrap.sh > /var/log/gekko-bootstrap.log 2>&1`,
     );
 
-    const distribution = new cloudfront.Distribution(this, 'Cdn', {
-      comment: `${cfg.prefix} ${user}`,
-      defaultBehavior: {
-        origin: origins.VpcOrigin.withEc2Instance(instance, {
-          httpPort: 80, protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY, readTimeout: Duration.seconds(60),
-        }),
-        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-        cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-        originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER,
-      },
-      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
-    });
-    const siteUrl = `https://${distribution.distributionDomainName}`;
 
     // 開発者の web クライアント。トークンプロキシが、サインイン（認可コード）と取り直し（リフレッシュ）に使う
     const gatewayInvoke = new cognito.ResourceServerScope({ scopeName: 'invoke', scopeDescription: '' });
@@ -181,11 +168,6 @@ export class DevEnvStack extends Stack {
       { id: 'AwsSolutions-L1', reason: 'CDK が作る補助の Lambda のランタイム' },
       { id: 'AwsSolutions-EC28', reason: 'PoC の VM は詳細モニタリングを使わない' },
       { id: 'AwsSolutions-EC29', reason: 'PoC の VM は終了保護を付けない（使い終わったら消す）' },
-      { id: 'AwsSolutions-CFR1', reason: 'PoC では地域の制限をかけない' },
-      { id: 'AwsSolutions-CFR2', reason: 'PoC では WAF を置かない' },
-      { id: 'AwsSolutions-CFR3', reason: 'PoC ではアクセスログを取らない' },
-      { id: 'AwsSolutions-CFR4', reason: '既定の CloudFront の証明書を使う（PoC）' },
-      { id: 'AwsSolutions-CFR5', reason: 'CloudFront と VM の間は VPC origin の中の HTTP（PoC）' },
       { id: 'AwsSolutions-IAM5', reason: 'ソフトの置き場の中身と、Gateway の URL のパラメーターを読む' },
       { id: 'AwsSolutions-SMG4', reason: 'Cognito のクライアントの秘密は Cognito 側でしか変えられない' },
     ]);

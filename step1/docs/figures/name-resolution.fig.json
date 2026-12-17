@@ -1,0 +1,78 @@
+{
+  "kind": "sequence",
+  "title": "開発者のサブドメインから VM に届くまでの名前解決",
+  "desc": "VM の管理は、起動した VM を Cloud Map の利用者名のサービスに登録しておく。開発者がブラウザで自分のサブドメインを開くと、公開 DNS のワイルドカードのレコードで、全員に共通の CloudFront に届く。CloudFront は Host を付けて中継の nginx に渡し、中継は利用者名の名前を VPC の中の Cloud Map で引いて、VM の private IP に渡す。VM の private IP は公開 DNS に出ない。",
+  "participants": [
+    {
+      "id": "br",
+      "name": "ブラウザ",
+      "sub": "開発者 A"
+    },
+    {
+      "id": "cf",
+      "name": "CloudFront",
+      "sub": "*.<ドメイン>"
+    },
+    {
+      "id": "relay",
+      "name": "中継の nginx",
+      "sub": "VPC の中",
+      "cls": "k1"
+    },
+    {
+      "id": "cm",
+      "name": "Cloud Map",
+      "sub": "private DNS"
+    },
+    {
+      "id": "mgr",
+      "name": "VM の管理",
+      "sub": "EC2 のイベント"
+    },
+    {
+      "id": "vm",
+      "name": "A の VM",
+      "sub": "private IP"
+    }
+  ],
+  "items": [
+    {
+      "from": "mgr",
+      "to": "cm",
+      "label": "起動した VM を登録"
+    },
+    {
+      "from": "br",
+      "to": "cf",
+      "label": "dev-a.<ドメイン> を開く"
+    },
+    {
+      "from": "cf",
+      "to": "relay",
+      "label": "Host を付けて渡す"
+    },
+    {
+      "from": "relay",
+      "to": "cm",
+      "label": "dev-a.<名前空間> を引く"
+    },
+    {
+      "from": "cm",
+      "to": "relay",
+      "label": "private IP、TTL 10 秒",
+      "type": "return"
+    },
+    {
+      "from": "relay",
+      "to": "vm",
+      "label": "private IP に渡す"
+    },
+    {
+      "from": "vm",
+      "to": "br",
+      "label": "code-server",
+      "type": "return"
+    }
+  ],
+  "note": "実線は要求、破線は戻り。公開 DNS は、ワイルドカードのレコード 1 つで CloudFront を指す。"
+}

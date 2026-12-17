@@ -29,8 +29,6 @@ export class IdentityStack extends Stack {
   readonly whoamiScope: string;
   readonly gatewayResource: cognito.UserPoolResourceServer;
   readonly whoamiResource: cognito.UserPoolResourceServer;
-  readonly exchangeClient: cognito.UserPoolClient;
-  readonly m2mClient: cognito.UserPoolClient;
 
   constructor(scope: Construct, id: string, props: IdentityStackProps) {
     super(scope, id, props);
@@ -58,36 +56,7 @@ export class IdentityStack extends Stack {
     this.gatewayScope = 'gateway/invoke';
     this.whoamiScope = `${cfg.oboAudience}/read`;
 
-    // OBO: Identity がこのクライアントで開発者のトークンを whoami 宛てに交換する。
-    // actor token（M2M）を取るため client credentials も許す。
-    this.exchangeClient = this.userPool.addClient('ExchangeClient', {
-      userPoolClientName: 'obo-exchange',
-      generateSecret: true,
-      authFlows: {},
-      oAuth: {
-        flows: { clientCredentials: true },
-        scopes: [cognito.OAuthScope.resourceServer(this.whoamiResource, read)],
-      },
-      accessTokenValidity: Duration.minutes(60),
-    });
-    (this.exchangeClient.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = [
-      'ALLOW_TOKEN_EXCHANGE_IMPERSONATION',
-      'ALLOW_TOKEN_EXCHANGE_DELEGATION',
-      'ALLOW_REFRESH_TOKEN_AUTH',
-    ];
-    // 手元の CloudFormation のスキーマが古く、トークン交換のフローを知らない（Cognito の文書には載っている）
-    acknowledge(this.exchangeClient, [{ id: 'CloudFormation-Validate::W3030', reason: 'ALLOW_TOKEN_EXCHANGE_* は Cognito の文書にある値' }]);
-
-    // 2LO（主体なし）と「2LO と利用者の文脈」で使うサービスのトークン
-    this.m2mClient = this.userPool.addClient('M2mClient', {
-      userPoolClientName: 'm2m',
-      generateSecret: true,
-      authFlows: {},
-      oAuth: {
-        flows: { clientCredentials: true },
-        scopes: [cognito.OAuthScope.resourceServer(this.whoamiResource, read)],
-      },
-    });
+    // OBO と M2M のクライアントは Gateway スタックで作る。ここで作ると、シークレットがスタック間の Export に平文で出る
 
     // ---------------- VM の管理: 終了時の失効（設計書 5 章、C37） ----------------
     // 権限はこの Lambda だけに与え、VM のインスタンスロールには与えない

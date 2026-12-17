@@ -31,6 +31,12 @@ export interface PocConfig {
   readonly spot: boolean;
   /** ブラウザの接続が切れてから code-server が終了し、VM が消えるまでの分（2 以上）。 */
   readonly idleTimeoutMinutes: number;
+  /** 開発者の入口のドメイン。開発者ごとに <利用者>.<domain> になる（設計書 4-2）。 */
+  readonly domain: string;
+  /** domain を置く Route 53 の公開ホストゾーン。 */
+  readonly hostedZone: string;
+  /** VM を登録する Cloud Map の private DNS 名前空間。中継が <利用者>.<namespace> を引く。 */
+  readonly vmNamespace: string;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -64,6 +70,9 @@ function read(app: App): PocConfig {
     instanceType: get('instanceType', 't3a.small'),
     spot: get('spot', 'true') !== 'false',
     idleTimeoutMinutes: Number(get('idleTimeoutMinutes', '30')),
+    domain: get('domain', 'gekko18.mahitotsu.com'),
+    hostedZone: get('hostedZone', 'mahitotsu.com'),
+    vmNamespace: 'vm.gekko18.internal',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

@@ -3,21 +3,23 @@
 **この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 1 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 1 の設計書](../docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
-- **作るもの:** VPC、Cognito、Lambda、2 つの AgentCore Gateway、開発者ごとの VM を、5 種類のスタックで作る（[1. 構成](#1-スタックは-5-種類でdevenv-は開発者ごとに-1-つできる)）。
+- **作るもの:** 7 種類のスタックで、VPC、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM を作る（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。VM は、利用者を作るときに記録した `sub` を待つ（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
-- **費用:** 時間で課金される資源は、1 時間あたり約 0.04 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vmelastic-ipebs-だけ)）。
+- **費用:** 時間で課金される資源は、1 時間あたり約 0.05 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vm中継elastic-ipebs-だけ)）。
 - **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
 
-## 1. スタックは 5 種類で、DevEnv は開発者ごとに 1 つできる
-デプロイの順は、表の上から下である。利用者の一覧は `cdk.json` の `gekko:users`（既定は `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
+## 1. スタックは 7 種類で、DevEnv は開発者ごとに 1 つできる
+デプロイの順は、表の上から下である（Front は Network の後、DevEnv より前ならよい）。入口のドメインは `cdk.json` の `gekko:domain` と `gekko:hostedZone` で、開発者の URL は `https://<利用者>.<domain>` になる。利用者の一覧は `cdk.json` の `gekko:users`（既定は `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
 
 | スタック | 主な中身 |
 |---|---|
-| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール、利用者ごとの Elastic IP |
+| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール、利用者ごとの Elastic IP |
+| Gekko18Cert | 入口の証明書（`*.gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
+| Gekko18Front | 全員に共通の入口。CloudFront 1 つ（代替ドメイン `*.<domain>`）、VPC オリジンにした中継の nginx（t4g.nano、公開 IP なし）、公開ゾーンのワイルドカードのレコード、Cloud Map の名前空間、VM を Cloud Map に登録する Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
 | Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
 | Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、credential provider、Consent portal（GitHub を使うときだけ） |
-| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、Elastic IP の割り当て、CloudFront（VPC オリジン）、利用者の web クライアント、VM が読む設定（SSM パラメーター） |
+| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、Elastic IP の割り当て、利用者の web クライアント、VM が読む設定（SSM パラメーター）。VM を作り直しても、入口（Front）は変わらない |
 
 VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の `vm/` に上がる。VM は起動時に `vm/bootstrap.sh` を動かし、S3 の `artifacts/` からソフトを入れる。
 
@@ -42,8 +44,8 @@ npx cdk deploy --all
 
 期待する結果は次のとおり。
 - `create-test-users.sh` が、利用者ごとに「作った」と「sub を書いた」と出す。パスワードは Secrets Manager の `gekko18/<利用者>/password` にあり、画面には出ない。
-- `cdk deploy --all` の出力に、利用者ごとの `SiteUrl` と、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。
-- VM の起動処理は、デプロイの後に 10 分ほどかかる。ログは VM の `/var/log/gekko-bootstrap.log` にあり、最後の行が `gekko bootstrap done` になる。
+- `cdk deploy --all` の出力に、利用者ごとの `SiteUrl`（`https://<利用者>.<domain>`）と、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。DevEnv のデプロイは CloudFront を作らないので、数分で終わる。
+- VM が起動すると、Front の Lambda が Cloud Map の `<利用者>.vm.gekko18.internal` に登録し、中継がその VM に渡せるようになる。VM の起動処理は、デプロイの後に 10 分ほどかかる。ログは VM の `/var/log/gekko-bootstrap.log` にあり、最後の行が `gekko bootstrap done` になる。
 
 ## 3. 動いていることを、ケースの前に確かめる
 VM には SSM のセッションで入る。鍵と SSH は使わない。
@@ -63,21 +65,35 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
-## 4. 時間で課金されるのは VM、Elastic IP、EBS だけ
-次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。Elastic IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
+## 4. 時間で課金されるのは VM、中継、Elastic IP、EBS だけ
+次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。Elastic IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
 | EC2 t3a.small（スポット） | 2 | 0.019 ドル（変動する） |
 | Elastic IP（パブリック IPv4） | 2 | 0.010 ドル |
 | EBS gp3 30 GB | 2 | 0.008 ドル |
-| 合計 | | 約 0.04 ドル（1 日約 0.9 ドル） |
+| 中継の EC2 t4g.nano（オンデマンド）と EBS 8 GB | 1 | 0.007 ドル |
+| 合計 | | 約 0.05 ドル（1 日約 1.1 ドル） |
 
-ほかに、Secrets Manager のシークレット（利用者ごとに 2 個と、credential provider の分。合わせて約 6 個）が、1 個あたり月 0.40 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
+ほかに、Secrets Manager のシークレット（利用者ごとに 2 個と、credential provider の分。合わせて約 6 個）が、1 個あたり月 0.40 ドルかかる。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
 
-消すときは、次を実行する。S3、EFS、Cognito、ロググループは、スタックと一緒に中身ごと消える。スクリプトが作ったシークレットと SSM のパラメーターは、CloudFormation の管理外なので、手で消す。
+消すときは、次を実行する。S3、EFS、Cognito、ロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
+- Cloud Map のサービス: 登録の Lambda が利用者ごとに作る。残っていると名前空間を消せないので、VM を消した後、Front を消す前に消す。
+- スクリプトが作ったシークレットと SSM のパラメーター。
 
 ```sh
+npx cdk destroy Gekko18Dev-dev-a Gekko18Dev-dev-b
+NS=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name Gekko18Front \
+  --query "Stacks[0].Outputs[?OutputKey=='VmNamespaceId'].OutputValue" --output text)
+for s in $(aws servicediscovery list-services --region ap-northeast-1 \
+    --filters Name=NAMESPACE_ID,Values=$NS,Condition=EQ --query 'Services[].Id' --output text); do
+  for i in $(aws servicediscovery list-instances --region ap-northeast-1 --service-id $s --query 'Instances[].Id' --output text); do
+    aws servicediscovery deregister-instance --region ap-northeast-1 --service-id $s --instance-id $i
+  done
+  sleep 30   # 登録の削除は非同期
+  aws servicediscovery delete-service --region ap-northeast-1 --id $s
+done
 npx cdk destroy --all
 for u in dev-a dev-b; do
   aws secretsmanager delete-secret --region ap-northeast-1 --secret-id gekko18/$u/password --force-delete-without-recovery
@@ -112,5 +128,6 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。
 - **ブラウザを閉じた:** code-server への接続がなくなってから 30 分（`gekko:idleTimeoutMinutes`）で、code-server が終了し、VM も終了する。数え始めは code-server の起動時からなので、デプロイの後もこの時間内に `SiteUrl` を開く。タブを開いている間は終了しないので、AI に長い作業を任せるときはタブを閉じない。
 - **code-server が止まった:** VM は自分で終了する。端末の Claude Code も一緒に止まるので、残す理由がないためである。VM の中で再起動（`reboot`）しても終了する。調べるために残したいときは、先に `sudo touch /etc/gekko/keep-vm` を実行する。作り直しは、次の項目の手順と同じである。
-- **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。終了のイベントで、その利用者のリフレッシュトークンは失効する（C37）。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。CloudFront の URL は変わる。オンデマンドにするときは `-c gekko:spot=false` を付ける。
+- **スポットの VM が回収された:** VM は終了し、作業領域の EFS は残る。終了のイベントで、その利用者のリフレッシュトークンは失効する（C37）。その利用者の DevEnv スタックを `npx cdk destroy Gekko18Dev-<利用者>` で消し、`npx cdk deploy Gekko18Dev-<利用者>` で作り直す。URL は変わらず、新しい VM は起動すると Cloud Map に登録される（C46）。オンデマンドにするときは `-c gekko:spot=false` を付ける。
+- **中継を調べる:** 中継は公開 IP を持たず、SSM で入れない。起動処理の出力は、EC2 のコンソール出力で見る（最後に `gekko relay ready`）。開いても 502 なら、その利用者の VM が Cloud Map に登録されているか（`aws servicediscovery discover-instances --namespace-name vm.gekko18.internal --service-name <利用者>`）と、VM の起動処理が終わったかを見る。
 - **`cdk.context.json`:** 合成のときにプレフィックスリストを引くため、認証情報が要る。結果は `cdk.context.json` に入り、アカウント ID を含むので Git に入れない。

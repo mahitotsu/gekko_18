@@ -17,6 +17,8 @@
     "gekko:instanceType": "t3a.small",
     "gekko:spot": "true",
     "gekko:idleTimeoutMinutes": 30,
+    "gekko:domain": "gekko18.mahitotsu.com",
+    "gekko:hostedZone": "mahitotsu.com",
     "@aws-cdk/core:defaultCrossStackReferences": "strong"
   }
 }

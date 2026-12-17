@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PoC 環境のアプリ。スタックの順番は Network → Identity → Tools → Gateway → DevEnv（利用者ごと）。
+// PoC 環境のアプリ。スタックの順番は Network → Cert（us-east-1）→ Front、Identity → Tools → Gateway → DevEnv（利用者ごと）。
 // 値は cdk.json の context（gekko:*）で変える。`-c gekko:xxx=...` で上書きできる。
 import { App, Tags, Validations } from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
@@ -8,6 +8,8 @@ import { IdentityStack } from '../lib/identity-stack.js';
 import { ToolsStack } from '../lib/tools-stack.js';
 import { GatewayStack } from '../lib/gateway-stack.js';
 import { DevEnvStack } from '../lib/devenv-stack.js';
+import { CertStack } from '../lib/cert-stack.js';
+import { FrontStack } from '../lib/front-stack.js';
 import { readConfig } from '../lib/config.js';
 
 const app = new App();
@@ -15,6 +17,11 @@ const cfg = readConfig(app);
 const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: 'ap-northeast-1' };
 
 const network = new NetworkStack(app, 'Gekko18Network', { env, cfg });
+// 入口の CloudFront の証明書は us-east-1 に置く
+const cert = new CertStack(app, 'Gekko18Cert', {
+  env: { account: env.account, region: 'us-east-1' }, cfg, crossRegionReferences: true,
+});
+new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate, crossRegionReferences: true });
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });
 const tools = new ToolsStack(app, 'Gekko18Tools', { env, cfg, identity });
 const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, network, identity, tools });

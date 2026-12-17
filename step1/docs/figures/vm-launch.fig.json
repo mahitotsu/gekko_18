@@ -1,0 +1,211 @@
+{
+  "kind": "grid",
+  "title": "VM がない開発者がサブドメインを開いてから code-server が開くまで（レーンは担当）",
+  "desc": "中継は VM の名前を引けなければ起動の Lambda に回すだけで、起動の権限を持たない。起動の Lambda は Cognito で開発者を認証し、所有者で、起動中か実行中の VM がないときだけ EC2 を起動する。ブラウザは起動中の画面で VM の準備を待ち、済めばサブドメインを開き直す。",
+  "nodes": [
+    {
+      "id": "open",
+      "row": 0,
+      "col": 0,
+      "shape": "terminator",
+      "lines": [
+        "サブドメインを開く"
+      ]
+    },
+    {
+      "id": "lookup",
+      "row": 0,
+      "col": 1,
+      "shape": "decision",
+      "lines": [
+        "VM の名前を",
+        "引けるか"
+      ]
+    },
+    {
+      "id": "cs",
+      "row": 0,
+      "col": 3,
+      "shape": "terminator",
+      "lines": [
+        "code-server"
+      ]
+    },
+    {
+      "id": "auth",
+      "row": 1,
+      "col": 2,
+      "lines": [
+        "Cognito で認証",
+        "sub を得る"
+      ]
+    },
+    {
+      "id": "owner",
+      "row": 2,
+      "col": 2,
+      "shape": "decision",
+      "lines": [
+        "所有者か"
+      ]
+    },
+    {
+      "id": "deny",
+      "row": 2,
+      "col": 0,
+      "shape": "terminator",
+      "lines": [
+        "拒否の画面"
+      ]
+    },
+    {
+      "id": "exists",
+      "row": 3,
+      "col": 2,
+      "shape": "decision",
+      "lines": [
+        "VM が",
+        "もうあるか"
+      ]
+    },
+    {
+      "id": "run",
+      "row": 4,
+      "col": 2,
+      "lines": [
+        "EC2 を起動",
+        "タグ、終了の予定"
+      ]
+    },
+    {
+      "id": "boot",
+      "row": 4,
+      "col": 3,
+      "lines": [
+        "起動処理",
+        "Cloud Map へ"
+      ]
+    },
+    {
+      "id": "wait",
+      "row": 5,
+      "col": 0,
+      "lines": [
+        "起動中の画面",
+        "/_vm/health を問う"
+      ]
+    },
+    {
+      "id": "ready",
+      "row": 6,
+      "col": 0,
+      "shape": "decision",
+      "lines": [
+        "200 が返るか"
+      ]
+    },
+    {
+      "id": "reopen",
+      "row": 7,
+      "col": 0,
+      "shape": "terminator",
+      "lines": [
+        "開き直す",
+        "先頭に戻る"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "open",
+      "to": "lookup"
+    },
+    {
+      "from": "lookup",
+      "to": "cs",
+      "label": "引ける"
+    },
+    {
+      "from": "lookup",
+      "to": "auth",
+      "label": "引けない"
+    },
+    {
+      "from": "auth",
+      "to": "owner"
+    },
+    {
+      "from": "owner",
+      "to": "deny",
+      "label": "いいえ"
+    },
+    {
+      "from": "owner",
+      "to": "exists",
+      "label": "はい"
+    },
+    {
+      "from": "exists",
+      "to": "run",
+      "label": "ない"
+    },
+    {
+      "from": "run",
+      "to": "boot"
+    },
+    {
+      "from": "run",
+      "to": "wait",
+      "label": "画面を返す"
+    },
+    {
+      "from": "exists",
+      "to": "wait",
+      "label": "ある"
+    },
+    {
+      "from": "wait",
+      "to": "ready"
+    },
+    {
+      "from": "ready",
+      "to": "reopen",
+      "label": "はい"
+    }
+  ],
+  "groups": [
+    {
+      "label": "ブラウザ",
+      "nodes": [
+        "open",
+        "wait",
+        "ready",
+        "reopen",
+        "deny"
+      ]
+    },
+    {
+      "label": "中継",
+      "nodes": [
+        "lookup"
+      ]
+    },
+    {
+      "label": "起動の Lambda",
+      "nodes": [
+        "auth",
+        "owner",
+        "exists",
+        "run"
+      ]
+    },
+    {
+      "label": "VM",
+      "nodes": [
+        "cs",
+        "boot"
+      ]
+    }
+  ],
+  "note": "200 が返らなければ、数秒後にもう一度問う。中継は /_vm/health を起動の画面へ回さない。"
+}

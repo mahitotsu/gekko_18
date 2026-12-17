@@ -33,6 +33,8 @@ export class NetworkStack extends Stack {
   readonly vpc: ec2.Vpc;
   readonly fileSystem: efs.FileSystem;
   readonly artifactBucket: s3.Bucket;
+  /** 中継の nginx のセキュリティグループ。VM は、ここからの 80 だけを受ける（設計書 4-5）。 */
+  readonly relaySg: ec2.SecurityGroup;
   readonly users: Record<string, UserBase> = {};
 
   constructor(scope: Construct, id: string, props: NetworkStackProps) {
@@ -60,6 +62,7 @@ export class NetworkStack extends Stack {
         'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
         'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
         'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
+        cfg.vmNamespace, `*.${cfg.vmNamespace}`, // 中継が VM を引く Cloud Map の名前空間（4-2）
       ],
     });
     const all = new r53r.CfnFirewallDomainList(this, 'AllDomains', { name: `${cfg.prefix}-all`, domains: ['*'] });
@@ -76,6 +79,15 @@ export class NetworkStack extends Stack {
       priority: 101,
       name: `${cfg.prefix}-dns`,
     });
+
+    // --- 中継の nginx（Front スタック）のセキュリティグループ。VM のグループが参照するので、ここに置く。
+    // 受信は CloudFront の VPC オリジンからだけ。送信は VM への 80 と、AL2023 のリポジトリとソフトの置き場（S3）への 443
+    this.relaySg = new ec2.SecurityGroup(this, 'RelaySg', { vpc: this.vpc, allowAllOutbound: false, description: 'Relay nginx in front of the VMs' });
+    const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
+    this.relaySg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(80), 'CloudFront VPC origin');
+    this.relaySg.addEgressRule(ec2.Peer.ipv4(this.vpc.vpcCidrBlock), ec2.Port.tcp(80), 'VMs');
+    const s3PrefixList = ec2.PrefixList.fromLookup(this, 'S3PrefixList', { prefixListName: `com.amazonaws.${this.region}.s3` });
+    this.relaySg.addEgressRule(ec2.Peer.prefixList(s3PrefixList.prefixListId), ec2.Port.tcp(443), 'S3 (AL2023 repositories and artifacts)');
 
     // --- ソフトの置き場。vm/ はデプロイ時に上げ、artifacts/ は scripts/stage-artifacts.sh が上げる
     this.artifactBucket = new s3.Bucket(this, 'Artifacts', {

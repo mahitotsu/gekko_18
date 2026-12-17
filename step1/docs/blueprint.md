@@ -58,7 +58,7 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 
 | 層 | 本来の役割 | 段階 1 で止めること | 止めないこと |
 |---|---|---|---|
-| 1. Web 接続（CloudFront、nginx、code-server） | 入口での認証と、VM の所有者の照合 | 他人の VM への接続、手元とのファイル転送 | クリップボード |
+| 1. Web 接続（CloudFront、中継の nginx、VM の nginx、code-server） | 入口での認証と、VM の所有者の照合 | 他人の VM への接続、手元とのファイル転送 | クリップボード |
 | 2. ネットワーク（セキュリティグループ、DNS Firewall） | 受信、プロトコルとポート、DNS クエリの制限 | ほかの VM への接続、HTTPS 以外での送信、DNS を使った持ち出し | HTTPS の宛先 |
 | 3. Gateway と Identity | 認可、認証情報の保管、ID の伝搬、記録 | 許可外のモデル・ツール・引数、上流の秘密の露出、使いすぎ | Gateway を通らない通信 |
 | 4. VM の OS | ユーザーごとのファイルとプロセスの分離 | トークンの露出、sudo、管理者の設定の書き換え | `dev` ユーザーの権限でできること（AI も同じ権限を持つ） |
@@ -72,8 +72,23 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 - **検証:** アクセストークンは、ユーザープールの JWKS で署名を検証できる（S9）。`sub`、`client_id`、`scope`、グループを、Cedar とレート制限の判定に使う。
 - **失効:** JWT の検証は失効を確かめない（S10）。アクセストークンの有効期間は 5 分〜1 日で、デフォルトは 60 分である（S11）。持ち方と更新は 5 章に書く。
 
-### 4-2. Web 接続は CloudFront から EC2 に直接つなぎ、IDE は code-server にする
-**決定:** 入口は CloudFront の VPC オリジンにし、EC2 を直接オリジンにする（S13）。ALB の固定費がかからない。IDE は code-server（ブラウザで動く VS Code）にする。
+### 4-2. Web 接続は共通の CloudFront と中継の nginx で受け、開発者ごとのサブドメインで VM に振り分ける
+**決定:** 入口は全員で共有する CloudFront 1 つと、その VPC オリジンにした中継の nginx（EC2 1 台）にする（S13）。開発者は `https://<利用者名>.<ドメイン>` を開き、中継は Host の先頭のラベルで、その開発者の VM に渡す。IDE は code-server（ブラウザで動く VS Code）にする。
+
+- **一度だけ作る:** CloudFront と VPC オリジンは中継だけを指すので、VM を作り直しても変えない。VPC オリジンは特定のインスタンスを指し、作るたびに十数分かかるので、VM ごとに作ると VM の起動を待たせる。
+- **サブドメインで分ける:** 代替ドメイン名とワイルドカードの証明書（`*.<ドメイン>`）で、1 つの CloudFront が全員のサブドメインを受ける（S50）。開発者ごとにオリジンが分かれるので、ブラウザの同一オリジンの制約で、Cookie と画面が開発者ごとに分かれる。
+- **名前解決は 2 段にする:** ブラウザから中継までは公開 DNS で、中継から VM までは VPC の中の private DNS で引く。VM の private IP は公開 DNS に出さない。
+
+| 段 | 引く名前 | 置き場所 | 答え |
+|---|---|---|---|
+| ブラウザ → CloudFront | `<利用者名>.<ドメイン>` | Route 53 の公開ホストゾーン。ワイルドカードの alias レコード 1 つ | CloudFront。利用者を足してもレコードは増えない |
+| 中継 → VM | `<利用者名>.<名前空間>` | Cloud Map の private DNS 名前空間。利用者ごとのサービス | VM の private IP（A レコード、TTL 10 秒） |
+
+![VM の管理が起動した VM を Cloud Map に登録し、中継はサブドメインの利用者名で VM の private IP を引いて渡す](figures/name-resolution.svg)
+
+- **VM の登録:** VM の管理が、EC2 の起動と終了のイベントで、所有者のタグの利用者名のサービスに登録し、外す（4-3）。利用者 1 人に VM は 1 台なので、登録のときに古い VM の登録を外す。VM の起動のしかたに依らず、タグだけでつながるので、VM を動的に割り当てる形でもそのまま使える。
+- **中継の引き方:** 中継の nginx は、要求のたびに VPC の DNS（Route 53 Resolver）で引き、答えを 10 秒だけ使う。VM を作り直しても、中継の設定は変えない。名前空間の名前は DNS Firewall で許可する（4-5）。引けないとき（VM がないとき）は、起動の画面へ回す（4-3）。
+- **中継は Gateway を呼ばない:** ブラウザの通信を VPC の中で VM へ渡すだけで、公開 IP を持たない。nginx は S3 のゲートウェイ型エンドポイントから入れる。WebSocket を通すので、Lambda と API Gateway では代われない（7 章）。
 
 - **認証:** VM の入口の nginx が、サインイン（Cognito からリダイレクトされる callback を含む）とセッションの確認を、トークンプロキシ（5 章）に任せる。トークンプロキシは Cognito（OIDC）で開発者を認証し、トークンの `sub` が、利用者を作るときに記録した VM の所有者の `sub` と一致するときだけ通す。`username` は、利用者を作り直すと別人でも同じ値になるので使わない。
 - **ファイル転送:** `--disable-file-downloads` と `--disable-file-uploads` で止める（S14）。
@@ -89,7 +104,18 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 **決定:** 開発者ごとに 1 台の EC2 を割り当てる。
 
 - **イメージ:** EC2 Image Builder の固定の AMI から起動する。VM の中で OS を更新せず、AMI を入れ替える。
-- **生存期間:** サインインで起動し、セッション終了、無操作、上限時間（1 営業日が目安）のどれかで終了（terminate）する。停止（stop）にしないのは、VM に残ったものを次に持ち越さないためである。起動と終了は VM の外の部品（以下、VM の管理）が受け持ち、終了時にリフレッシュトークンも失効させる（5 章）。code-server が止まったときも終了する。端末の AI も一緒に止まり、VM を残す理由がないためである。無操作は、code-server の機能（`--idle-timeout-seconds`）で、ブラウザの接続がない時間として測る。タブを開いたままの放置は無操作と見なされないので、上限時間で止める。PoC では、VM を CDK で作って消し、one-time のスポットインスタンスを使う。自動にするのは、code-server の無操作と停止による終了と、終了時の失効だけである。
+- **生存期間:** サインインで起動し、セッション終了、無操作、上限時間（1 営業日が目安）のどれかで終了（terminate）する。停止（stop）にしないのは、VM に残ったものを次に持ち越さないためである。起動と終了は VM の外の部品（以下、VM の管理）が受け持つ。VM の管理は、起動した VM を Cloud Map に登録し（4-2）、終了時に登録を外してリフレッシュトークンも失効させる（5 章）。code-server が止まったときも終了する。端末の AI も一緒に止まり、VM を残す理由がないためである。無操作は、code-server の機能（`--idle-timeout-seconds`）で、ブラウザの接続がない時間として測る。タブを開いたままの放置は無操作と見なされないので、上限時間で止める。PoC では、起動の Lambda（次項）をまだ作らず、VM を CDK で作って消し、one-time のスポットインスタンスを使う。自動にするのは、code-server の無操作と停止による終了、Cloud Map への登録、終了時の失効だけである。
+- **起動のしかた:** VM の起動は、VM の管理の 1 つである起動の Lambda が受け持つ。中継の nginx には起動を持たせない（7 章）。開発者が自分のサブドメインを開いてから、VM が使えるまでの流れは次のとおり。
+  1. VM がなければ、中継は Cloud Map で名前を引けずに 502 になり、`/_launch/` へリダイレクトする。
+  2. CloudFront は、`/_launch/*` のパスだけを起動の Lambda（関数 URL）に渡す。
+  3. 起動の Lambda は Cognito で開発者を認証し、`sub` がサブドメインの利用者の所有者と一致するときだけ、起動テンプレートから EC2 を起動して `Owner` タグを付ける。起動中か実行中の VM があれば、新しく起動しない。
+  4. 起動の Lambda は「起動中」の画面を返す。画面は、準備の確認用のパス（`/_vm/health`）が応えるまで待ち、`/` に移る。中継は、このパスの 502 をリダイレクトせず、503 にして返す。
+  5. VM の中のサインインは今までどおりである。Cognito のセッションが残るので、パスワードの入れ直しは要らない見込みである（推定）。
+
+![VM がなければ中継は起動の Lambda に回し、起動の Lambda が所有者を確かめて EC2 を起動し、ブラウザは準備を待って開き直す](figures/vm-launch.svg)
+
+- **利用者を作るときの登録:** 所有者の `sub` と、サインインの戻り先を登録する。Cognito のコールバック URL にはワイルドカードを書けないので、戻り先は利用者ごとに、VM と起動の Lambda の 2 つを登録する。VM を起動するときに、開発者ごとの準備は要らない。
+- **上限時間:** 起動の Lambda が、EC2 を起動するときに、EventBridge Scheduler へ終了の予定を 1 件入れる。
 - **メタデータ:** IMDSv2 を必須にし、ホップ数の上限を 1 にする。
 - **インスタンスロール:** SSM、ログ送信、EFS のマウントと、起動に要る読み取りだけを許し、Bedrock の権限は付けない。起動に要るのは、自分の設定、ソフトの置き場、web クライアントのシークレットである。ロールの認証情報は IMDS から AI も読めるので（6 章）、最小にする。AI は web クライアントのシークレットも読めるが、トークンを得るには開発者のサインインが要る（推定。4-11）。
 - **AWS の操作:** VM から AWS の API を呼ばず、MCP 用 Gateway の後ろの AWS MCP Server を通す（4-8）。VM には `~/.aws` もアクセスキーも置かない。
@@ -99,14 +125,14 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 **決定:** ワークスペースは EFS に置き、利用者ごとのアクセスポイントでルートディレクトリと POSIX ユーザーを固定する（S18）。ファイルシステムポリシーで、その利用者の VM のロールからだけマウントを許す。暗号化とバックアップを有効にする。Docker のデータ（4-10）、トークン、`~/.aws` などの認証情報は、EFS に置かず VM と一緒に消す。
 
 ### 4-5. ネットワークは Elastic IP で外に出し、プロトコルとポートだけで絞る
-**決定:** VM ごとに Elastic IP を付けて外に出す。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので使わない（[統制の原則](../../docs/principles.md) の 5 章）。S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
+**決定:** VM ごとに Elastic IP を付けて外に出す。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので使わない（[統制の原則](../../docs/principles.md) の 5 章）。時間で課金されるもののうち、例外は入口の中継 1 台である（4-2、8 章）。S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
 
-![受信は CloudFront からだけ、送信は 443 をどこへでも、Gateway は VM の Elastic IP だけを許す](figures/network.svg)
+![受信は中継からだけ、送信は 443 をどこへでも、Gateway は VM の Elastic IP だけを許す](figures/network.svg)
 
-- **セキュリティグループ:** 受信は CloudFront の VPC オリジンからだけ許す。同じセキュリティグループからも受けず、ほかの VM の AI から届かないようにする。送信は TCP 443 をどこへでも、TCP 2049 を VPC の中へ許す。宛先は絞らない。
-- **DNS Firewall:** 許可したドメインだけを名前解決し、DNS クエリに載せる持ち出しを塞ぐ。IP の直接指定は止めないので、宛先を限る層とは扱わない（6 章）。
+- **セキュリティグループ:** VM の受信は、中継のセキュリティグループからの TCP 80 だけを許す。同じセキュリティグループからも受けず、ほかの VM の AI から届かないようにする。送信は TCP 443 をどこへでも、TCP 2049 を VPC の中へ許す。宛先は絞らない。中継の受信は CloudFront の VPC オリジンからだけで、送信は VPC の中への TCP 80 と S3 への TCP 443 だけである。
+- **DNS Firewall:** 許可したドメインだけを名前解決し、DNS クエリに載せる持ち出しを塞ぐ。VPC 全体に効くので、中継が VM を引く Cloud Map の名前空間も許可に含める（4-2）。IP の直接指定は止めないので、宛先を限る層とは扱わない（6 章）。
 - **Gateway のリソースポリシー:** Gateway はデフォルトでインターネットに公開されるので、VM の Elastic IP（`aws:SourceIp`）以外からの呼び出しを拒否する。Gateway は全員で共有するので、許す IP は全開発者の VM の Elastic IP になり、ある開発者のトークンはほかの開発者の VM からも使える。Gateway がこの条件で拒否することは、C5 で確かめる。
-- **VPC オリジンの前提:** CloudFront の文書は、オリジンの EC2 をプライベートサブネットに置く前提で書かれている（S13）。パブリックサブネットの EC2 で使えるかは、PoC の最初に C1 で確かめる。使えなければ、プライベートサブネットと NAT インスタンスに戻す。VPC には、どちらでもインターネットゲートウェイが要る（S13）。
+- **VPC オリジンの前提:** CloudFront の文書は、オリジンの EC2 をプライベートサブネットに置く前提で書かれている（S13）。パブリックサブネットの EC2 でも使えることは、C1 で確かめた。VPC にはインターネットゲートウェイが要る（S13）。
 
 ### 4-6. 推論は Bedrock だけを Gateway の後ろに置き、Bedrock の中でフォールバックする
 **決定:** 推論用の Gateway を 1 つ作り、inference target には Bedrock だけを置く。推論の API キーは持たない。Gateway は提供者への認証を代行し、Anthropic 形式と OpenAI 形式の API を受け付ける（S2）。Bedrock は Gateway 自身の IAM ロールで呼ぶ（S1）。
@@ -262,7 +288,9 @@ rootless の制約は次のとおり（S33）。
 | 秘密の置き場所 | Gateway と Identity | VM から Secrets Manager を参照する | VM の中のコードから読める | Gateway が全員の秘密を持つ標的になる |
 | Gateway の数 | 推論用と MCP 用を全員で共有 | 1 つにまとめる、利用者ごとに作る | 1 つでは、ポリシーと上限が混ざる。利用者ごとでは、監査点が分散する | 利用者の分離を Cedar に頼る |
 | ID の管理 | Cognito だけ | 上流の IdP（IAM Identity Center など）と連携 | 要件は Cognito だけで満たせる | 社内の ID 基盤と二重管理になりうる |
-| PoC の入口 | CloudFront の VPC オリジン | 内部 ALB、WorkSpaces Secure Browser | ALB は固定費がかかる。Secure Browser は新規の顧客を受け付けていない（S17） | クリップボードを止められない |
+| PoC の入口 | CloudFront の VPC オリジン | 内部 ALB、WorkSpaces Secure Browser | ALB は中継より固定費が高い。Secure Browser は新規の顧客を受け付けていない（S17） | クリップボードを止められない |
+| 開発者への振り分け | 共通の CloudFront と中継の nginx。サブドメインと Cloud Map で選ぶ | 開発者ごとの CloudFront と VPC オリジン。Lambda の関数 URL や API Gateway で中継する。Lambda MicroVMs で VM ごと置き換える | 1 つ目は VM を作るたびに十数分待つ。2 つ目は WebSocket を中継できない（S51、S52）。3 つ目は費用が合わない | 中継が止まると全員が入れない。中継 1 台の固定費がかかる |
+| VM の起動 | 中継は 502 を起動の画面へ回し、起動は Lambda が行う | 中継を Node などのサーバーにして、認証と起動も持たせる | 常に動き、外から要求を受ける中継に、`ec2:RunInstances` と `iam:PassRole` が要る。中継が破られたときの被害が大きい。固定費の部品が重くなる | サインインの戻り先を、利用者ごとに 2 つ登録する。起動の画面の分だけ部品が増える |
 | IDE | code-server | DCV とデスクトップの IDE、Coder、JetBrains のリモート開発 | DCV は VM が重い。Coder は管理サーバーの固定費がかかる。JetBrains は手元にクライアントが要る | Microsoft 製の一部の拡張機能が使えない |
 | 推論の提供者 | Bedrock だけ | サブスクリプションの `setup-token`、Anthropic の API キー | 前者は規約が禁じる保管と仲介に当たる（S21）。後者は保留 | Bedrock 全体の障害には備えられない |
 | ID の伝搬 | OBO、3LO、2LO を相手で使い分ける | JWT パススルー | MCP ターゲットで使えず、トークンを使い回せる（S27） | 3 つの方式を運用する |
@@ -274,14 +302,14 @@ rootless の制約は次のとおり（S33）。
 - **セキュリティ:** Gateway と Identity は全員の秘密と権限を持つので、変更権限を管理者に限り、設定変更を CloudTrail で監視する。
 - **可観測性:** 利用者ごとの記録は、Gateway のログと Policy の判定ログで取る。Gateway を通らない通信は、VPC Flow Logs と DNS Firewall のログに、宛先の IP と名前だけが残る。利用者とリポジトリは分からない。記録は、許可リストの調整者と監査担当が見る（[統制の原則](../../docs/principles.md) の 2 章）。
 - **運用:** Cedar ポリシーの変更は、反映まで最大 15 分かかる（S34）。特定の利用者を緊急に止めたいときは、その利用者のレート制限を 0 にする方が速い。レート制限の変更は 30 秒以内に反映される（S4）。
-- **費用:** 時間で課金されるものは、EC2、Elastic IP、EBS である。CloudFront、Gateway、Lambda、Cognito、Bedrock、DNS Firewall は使った分だけ課金される。Consent portal を含む Identity は、Gateway を通して使う限り追加の料金がかからない（S44）。固定費を理由に採らなかった選択肢は、[統制の原則](../../docs/principles.md) の 5 章に残す。
+- **費用:** 時間で課金されるものは、EC2、Elastic IP、EBS である。全員に共通の固定費は、中継（t4g.nano と EBS）と Cloud Map で、月約 5.5 ドルである（推定。単価は Pricing API で取得）。CloudFront、Gateway、Lambda、Cognito、Bedrock、DNS Firewall は使った分だけ課金される。Consent portal を含む Identity は、Gateway を通して使う限り追加の料金がかからない（S44）。固定費を理由に採らなかった選択肢は、[統制の原則](../../docs/principles.md) の 5 章に残す。
 
 ## 9. リスクと対策
 6 章の「防げないこと」は重ねて書かない。
 
 | リスク | 影響 | 対策 |
 |---|---|---|
-| パブリックサブネットの EC2 を VPC オリジンにできない | 入口が成り立たない | C1 で最初に確かめ、だめなら NAT インスタンスに戻す（4-5） |
+| 中継が止まる | 全員が IDE を開けなくなる。VM と作業は残る | 中継は設定を持たず、作り直せば戻る。本番では 2 台にするか、ALB に替える（[統制の原則](../../docs/principles.md) の 5 章） |
 | AI がワークスペースを壊す（ファイルの削除、誤った変更） | 作業が失われる | 任せる段の操作として、git と EFS のバックアップで戻す |
 | モデル提供者へのコードの送信 | 推論の入力として、Bedrock にコードが渡る | 推論用 Gateway の Cedar で、使えるモデルを限る |
 | PoC ではクリップボードを止められない | 手元のブラウザにコードを写せる | PoC の参加者と扱うコードを限る。本番の前に画面転送の方式を選ぶ |
@@ -292,9 +320,9 @@ rootless の制約は次のとおり（S33）。
 ## 10. 移行と展開
 新規の構築なので、既存の環境からの切り替えはない。次の順で段階的に広げる。
 
-1. **PoC（数人）:** CloudFront、EC2、EFS、Cognito、Gateway 2 つ、Identity を作る。拒否されることを確かめるため、Cedar は初めから `ENFORCE` モードで動かす。確かめることと合格の基準は [段階 1 の検証計画](poc-plan.md) に書く。
+1. **PoC（数人）:** CloudFront と中継、EC2、EFS、Cognito、Gateway 2 つ、Identity を作る。拒否されることを確かめるため、Cedar は初めから `ENFORCE` モードで動かす。確かめることと合格の基準は [段階 1 の検証計画](poc-plan.md) に書く。
 2. **試行（1 チーム）:** レート制限の値を、PoC の使い方から決める。クリップボードを止める方式を選んで加える。
-3. **展開:** VM の起動と終了を自動にし、AMI の更新を定期にする。
+3. **展開:** 起動の Lambda と上限時間での終了を入れて（4-3）、開発者ごとの CDK のスタックをなくす。AMI の更新を定期にする。
 
 ## 11. 未決事項
 - クリップボードまで止める必要があるか。必要なら、DCV と WorkSpaces Applications のどちらにするか（4-2）。
@@ -303,7 +331,7 @@ rootless の制約は次のとおり（S33）。
 東京リージョン（ap-northeast-1）での提供状況と、inference target を作れたことは、[事前確認の記録](../../archive/docs/poc-results.md) にある。
 
 ## 12. 出典
-取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16、S47〜S49 が 2026-12-17。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
+取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16、S47〜S52 が 2026-12-17。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
 
 - S1: [Route agent egress through a gateway（Amazon EKS ユーザーガイド）](https://docs.aws.amazon.com/eks/latest/userguide/agents-gateway.html)
 - S2: [Inference targets（AgentCore 開発者ガイド）](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-targets-inference.html)
@@ -345,6 +373,9 @@ rootless の制約は次のとおり（S33）。
 - S47: [How AWS MCP Server works with IAM（AWS MCP Server ユーザーガイド）](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/security_iam_service-with-iam.html)
 - S48: [Setting up the AWS MCP Server（AWS MCP Server ユーザーガイド）](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/getting-started-aws-mcp-server.html)
 - S49: [Understanding the MCP Server tools（AWS MCP Server ユーザーガイド）](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/understanding-mcp-server-tools.html)
+- S50: [Use custom URLs by adding alternate domain names（CloudFront 開発者ガイド）](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CNAMEs.html)
+- S51: [Configuring networking for Lambda Web Functions（Lambda 開発者ガイド）](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html)
+- S52: [Quotas for configuring and running a WebSocket in API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html)
 
 ## 付録 A. アイディアとの対応
 最初のアイディアと、その後の指示の扱いを示す。
@@ -355,7 +386,7 @@ rootless の制約は次のとおり（S33）。
 | 利用者を Cognito のトークンで識別する。上流 IdP は置かない | 採用 | 4-1。PoC では MFA を使わない |
 | 開発者ごとに EC2 を割り当てる | 採用 | 4-3 |
 | Web 経由にし、持ち込みと持ち出しを制限する | 一部保留 | ファイル転送は PoC から止める。クリップボードは本番の前に判断（4-2） |
-| 内部 ALB を PoC では省く | 採用 | CloudFront の VPC オリジン（4-2） |
+| 内部 ALB を PoC では省く | 採用 | CloudFront の VPC オリジンと中継の nginx 1 台（4-2） |
 | 開発者のアクセス範囲を最小にする | 一部採用 | インバウンドと横移動は止める。外への通信の宛先は限らない（4-5、6） |
 | VM の生存期間を最小にする | 採用 | 起動から終了まで（4-3） |
 | ワークスペースを EFS に置く | 採用 | Docker のデータは除く（4-4） |

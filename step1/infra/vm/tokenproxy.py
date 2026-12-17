@@ -21,6 +21,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -138,6 +139,35 @@ class AuthHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def _session_of(user_id) -> str:
+    """Claude Code が user_id に入れた JSON の文字列から、セッション ID を取り出す。取れなければ空。"""
+    try:
+        sid = json.loads(user_id).get("session_id", "") if isinstance(user_id, str) else ""
+    except (ValueError, AttributeError):
+        sid = ""
+    return re.sub(r"[^A-Za-z0-9_.:-]", "", str(sid))[:64]
+
+
+def _rewrite_metadata(body: bytes) -> bytes:
+    """Messages API の metadata.user_id を、所有者の sub とセッション ID で作り直す。
+
+    Claude Code は metadata.user_id に JSON の文字列を入れて送る。Gateway はこれを Bedrock の
+    request metadata に写し、Bedrock は文字の制限に合わないとして 400 を返す。
+    元の値は AI の側が付けるので信用せず、利用者は VM の所有者の sub で示す。
+    セッションの追跡のため、セッション ID だけを、使える文字に絞って残す。
+    """
+    try:
+        req = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(req, dict) or "metadata" not in req:
+        return body
+    meta = req["metadata"] if isinstance(req["metadata"], dict) else {}
+    sid = _session_of(meta.get("user_id"))
+    req["metadata"] = {"user_id": f"{CONF['owner_sub']}:{sid}" if sid else CONF["owner_sub"]}
+    return json.dumps(req, ensure_ascii=False).encode()
+
+
 def proxy_handler(base_url: str):
     base = urllib.parse.urlparse(base_url)
 
@@ -151,6 +181,8 @@ def proxy_handler(base_url: str):
                 return
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
+            if body and self.path.split("?")[0].endswith("/v1/messages"):
+                body = _rewrite_metadata(body)
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             headers["Authorization"] = f"Bearer {token}"
             if body is not None:
