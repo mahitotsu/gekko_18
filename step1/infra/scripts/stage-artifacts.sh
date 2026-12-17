@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 CODE_SERVER_VERSION=4.150.0
 DOCKER_VERSION=29.10.2
-CLAUDE_CODE_VERSION=2.1.347
+CLAUDE_CODE_VERSION=2.1.351   # CLI と VS Code の拡張機能で同じ版にそろえる
 
 OUT=$PWD/.staging
 rm -rf "$OUT" && mkdir -p "$OUT/work"
@@ -29,6 +29,12 @@ echo "Claude Code $CLAUDE_CODE_VERSION"
 npm install -g --prefix "$W/claude" --no-fund --no-audit "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null
 "$W/claude/bin/claude" --version
 tar -czf "$OUT/claude-code.tar.gz" -C "$W/claude" .
+
+echo "Claude Code for VS Code $CLAUDE_CODE_VERSION（linux-x64）"
+# code-server は VS Code Marketplace を使えない（利用規約）ので、Open VSX から取る
+curl -fsSL -o "$OUT/claude-code.vsix" \
+  "https://open-vsx.org/api/Anthropic/claude-code/linux-x64/$CLAUDE_CODE_VERSION/file/Anthropic.claude-code-$CLAUDE_CODE_VERSION@linux-x64.vsix"
+unzip -p "$OUT/claude-code.vsix" extension/package.json | grep -q "\"version\": \"$CLAUDE_CODE_VERSION\""
 
 if [ -n "${TEST_IMAGE:-}" ]; then
   echo "試験用のイメージ $TEST_IMAGE"

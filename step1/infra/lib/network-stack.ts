@@ -69,7 +69,9 @@ export class NetworkStack extends Stack {
     const ruleGroup = new r53r.CfnFirewallRuleGroup(this, 'DnsRules', {
       name: `${cfg.prefix}-dns`,
       firewallRules: [
-        { firewallDomainListId: allow.attrId, priority: 100, action: 'ALLOW' },
+        // 許可したドメインが CNAME で指す先（CDN など）も通す。既定では CNAME の先も許可リストと照らし、
+        // auth.docker.io（→ *.cdn.cloudflare.net）のように、許可したドメインでも引けなくなる
+        { firewallDomainListId: allow.attrId, priority: 100, action: 'ALLOW', firewallDomainRedirectionAction: 'TRUST_REDIRECTION_DOMAIN' },
         { firewallDomainListId: all.attrId, priority: 200, action: 'BLOCK', blockResponse: 'NXDOMAIN' },
       ],
     });

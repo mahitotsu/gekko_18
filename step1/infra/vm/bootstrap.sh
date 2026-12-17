@@ -54,8 +54,15 @@ install -d -o root -g root -m 755 /opt/code-server-ext   # 拡張機能は管理
 fetch claude-code.tar.gz && install -d /opt/claude-code && tar -xzf /tmp/claude-code.tar.gz -C /opt/claude-code
 fetch docker.tgz && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1
 fetch docker-rootless-extras.tgz && tar -xzf /tmp/docker-rootless-extras.tgz -C /usr/local/bin --strip-components=1
+# Claude Code for VS Code。管理者だけが書ける拡張機能の置き場に入れる（C24）
+fetch claude-code.vsix && HOME=/root /opt/code-server/bin/code-server --extensions-dir /opt/code-server-ext \
+  --install-extension /tmp/claude-code.vsix --force
 chown -R root:root /opt/code-server /opt/claude-code
+chown -R root:root /opt/code-server-ext
 echo 'export PATH=/opt/claude-code/bin:$PATH' > /etc/profile.d/gekko.sh
+# code-server の端末で、選択した文字をクリップボードに写す（Claude Code の CLI の出力を持ち出すため）
+install -d -o dev -g dev /home/dev/.local /home/dev/.local/share /home/dev/.local/share/code-server /home/dev/.local/share/code-server/Machine
+install -o dev -g dev -m 644 $VM/code-server/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
 
 # ---- 管理者の持ち物（C23）: Claude Code の接続先、Git フックの置き場所
 install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code
