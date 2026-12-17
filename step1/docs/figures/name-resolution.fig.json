@@ -1,55 +1,100 @@
 {
-  "kind": "sequence",
-  "title": "開発者のサブドメインから VM に届くまでの名前解決",
-  "desc": "VM の管理は、起動した VM を Cloud Map の利用者名のサービスに登録しておく。開発者がブラウザで自分のサブドメインを開くと、公開 DNS のワイルドカードのレコードで、全員に共通の CloudFront に届く。CloudFront は Host を付けて中継の nginx に渡し、中継は利用者名の名前を VPC の中の Cloud Map で引いて、VM の private IP に渡す。VM の private IP は公開 DNS に出ない。",
-  "participants": [
+  "kind": "communication",
+  "title": "開発者のサブドメインから VM に届くまでの名前解決（コラボレーション図）",
+  "desc": "名前解決は 2 段ある。ブラウザは公開 DNS のワイルドカードのレコードで、全員に共通の CloudFront を引く。中継は Host の利用者名で、VPC の中の Cloud Map から VM の private IP を引く。Cloud Map には、VM の管理が起動した VM を登録しておく。VM の private IP は公開 DNS に出ない。",
+  "objects": [
     {
       "id": "br",
-      "name": "ブラウザ",
-      "sub": "開発者 A"
+      "row": 0,
+      "col": 0,
+      "shape": "actor",
+      "lines": [
+        "ブラウザ",
+        "開発者 A"
+      ]
+    },
+    {
+      "id": "dns",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "公開 DNS",
+        "Route 53"
+      ]
     },
     {
       "id": "cf",
-      "name": "CloudFront",
-      "sub": "*.<ドメイン>"
+      "row": 0,
+      "col": 1,
+      "lines": [
+        "CloudFront",
+        "*.<ドメイン>"
+      ]
     },
     {
       "id": "relay",
-      "name": "中継の nginx",
-      "sub": "VPC の中",
-      "cls": "k1"
-    },
-    {
-      "id": "cm",
-      "name": "Cloud Map",
-      "sub": "private DNS"
-    },
-    {
-      "id": "mgr",
-      "name": "VM の管理",
-      "sub": "EC2 のイベント"
+      "row": 0,
+      "col": 2,
+      "cls": "k1",
+      "lines": [
+        "中継の nginx",
+        "VPC の中"
+      ]
     },
     {
       "id": "vm",
-      "name": "A の VM",
-      "sub": "private IP"
+      "row": 0,
+      "col": 3,
+      "lines": [
+        "A の VM",
+        "private IP"
+      ]
+    },
+    {
+      "id": "cm",
+      "row": 1,
+      "col": 2,
+      "shape": "store",
+      "lines": [
+        "Cloud Map",
+        "private DNS"
+      ]
+    },
+    {
+      "id": "mgr",
+      "row": 1,
+      "col": 3,
+      "lines": [
+        "VM の管理",
+        "EC2 のイベント"
+      ]
     }
   ],
-  "items": [
+  "messages": [
     {
       "from": "mgr",
       "to": "cm",
-      "label": "起動した VM を登録"
+      "label": "VM を登録"
+    },
+    {
+      "from": "br",
+      "to": "dns",
+      "label": "dev-a.<ドメイン> を引く"
+    },
+    {
+      "from": "dns",
+      "to": "br",
+      "label": "CloudFront"
     },
     {
       "from": "br",
       "to": "cf",
-      "label": "dev-a.<ドメイン> を開く"
+      "label": "開く"
     },
     {
       "from": "cf",
       "to": "relay",
-      "label": "Host を付けて渡す"
+      "label": "Host ごと渡す"
     },
     {
       "from": "relay",
@@ -59,20 +104,13 @@
     {
       "from": "cm",
       "to": "relay",
-      "label": "private IP、TTL 10 秒",
-      "type": "return"
+      "label": "private IP（TTL 10 秒）"
     },
     {
       "from": "relay",
       "to": "vm",
-      "label": "private IP に渡す"
-    },
-    {
-      "from": "vm",
-      "to": "br",
-      "label": "code-server",
-      "type": "return"
+      "label": "渡す"
     }
   ],
-  "note": "実線は要求、破線は戻り。公開 DNS は、ワイルドカードのレコード 1 つで CloudFront を指す。"
+  "note": "番号はやり取りの順序、三角は向き。2 と 6 が名前解決の 2 段。"
 }

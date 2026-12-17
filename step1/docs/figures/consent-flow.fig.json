@@ -1,29 +1,172 @@
 {
-  "kind": "sequence",
-  "title": "3LO の同意を Consent portal で受ける流れ",
-  "desc": "前もって同意するときは、開発者がポータルに Cognito でサインインし、GitHub で同意する。途中で同意するときは、AI のツールの呼び出しに認可 URL が返り、開発者が同意する。どちらも最後にポータルが CompleteResourceTokenAuth を呼び、Identity は同意した人とツールを呼んだ人が同じときだけトークンを保管する。",
-  "participants": [
-    { "id": "dev", "name": "開発者", "sub": "ブラウザ" },
-    { "id": "ai", "name": "AI", "sub": "Gateway 経由", "cls": "k1" },
-    { "id": "portal", "name": "Consent portal", "cls": "k2" },
-    { "id": "cog", "name": "Cognito" },
-    { "id": "idn", "name": "Identity" },
-    { "id": "gh", "name": "GitHub" }
+  "kind": "grid",
+  "title": "3LO の同意を Consent portal で受ける流れ（縦のスイムレーン）",
+  "desc": "前もって同意するときは、開発者がポータルを開き、ポータルが Cognito で開発者を認証して認可 URL を求める。途中で同意するときは、AI が未接続のツールを呼ぶと、Identity が認可 URL を返す。どちらも開発者が GitHub で同意し、ブラウザはポータルに戻る。ポータルは Cognito で開発者を認証して CompleteResourceTokenAuth を呼び、Identity は同意した人とツールを呼んだ人が同じときだけトークンを保管する。",
+  "lanes": {
+    "dir": "vertical",
+    "items": [
+      {
+        "label": "開発者"
+      },
+      {
+        "label": "Consent portal"
+      },
+      {
+        "label": "Identity"
+      },
+      {
+        "label": "AI"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "row": 0,
+      "col": 0,
+      "shape": "initial"
+    },
+    {
+      "id": "s2",
+      "row": 0,
+      "col": 3,
+      "shape": "initial"
+    },
+    {
+      "id": "open",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "ポータルを開く",
+        "前もって同意する"
+      ]
+    },
+    {
+      "id": "call",
+      "row": 1,
+      "col": 3,
+      "lines": [
+        "未接続の",
+        "ツールを呼ぶ"
+      ]
+    },
+    {
+      "id": "req",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "Cognito で認証",
+        "認可 URL を求める"
+      ]
+    },
+    {
+      "id": "url",
+      "row": 2,
+      "col": 2,
+      "lines": [
+        "認可 URL を作る"
+      ]
+    },
+    {
+      "id": "consent",
+      "row": 3,
+      "col": 0,
+      "lines": [
+        "GitHub で同意する",
+        "ポータルに戻る"
+      ]
+    },
+    {
+      "id": "done",
+      "row": 4,
+      "col": 1,
+      "lines": [
+        "Cognito で認証",
+        "結び付けを頼む"
+      ]
+    },
+    {
+      "id": "same",
+      "row": 5,
+      "col": 2,
+      "shape": "decision",
+      "lines": [
+        "同意した人と",
+        "呼んだ人が同じか"
+      ]
+    },
+    {
+      "id": "keep",
+      "row": 6,
+      "col": 2,
+      "lines": [
+        "トークンを保管"
+      ]
+    },
+    {
+      "id": "end",
+      "row": 7,
+      "col": 2,
+      "shape": "final"
+    },
+    {
+      "id": "ng",
+      "row": 5,
+      "col": 3,
+      "shape": "terminator",
+      "lines": [
+        "未接続のまま"
+      ]
+    }
   ],
-  "items": [
-    { "note": { "over": ["dev", "gh"], "text": "A. 前もって同意する" } },
-    { "from": "dev", "to": "portal", "label": "ポータルを開く" },
-    { "from": "portal", "to": "cog", "label": "開発者を認証する" },
-    { "from": "portal", "to": "idn", "label": "認可 URL を求める" },
-    { "from": "dev", "to": "gh", "label": "GitHub で同意する" },
-    { "note": { "over": ["dev", "gh"], "text": "B. 途中で同意する" } },
-    { "from": "ai", "to": "idn", "label": "未接続のツールを呼ぶ" },
-    { "from": "idn", "to": "ai", "label": "認可 URL", "type": "return" },
-    { "from": "dev", "to": "gh", "label": "認可 URL で同意する" },
-    { "note": { "over": ["dev", "gh"], "text": "A と B の共通: ブラウザはポータルに戻る" } },
-    { "from": "gh", "to": "idn", "label": "認可コード" },
-    { "from": "portal", "to": "idn", "label": "CompleteResourceTokenAuth" },
-    { "from": "idn", "to": "idn", "label": "同じ人なら保管する", "type": "self" }
+  "edges": [
+    {
+      "from": "s1",
+      "to": "open"
+    },
+    {
+      "from": "s2",
+      "to": "call"
+    },
+    {
+      "from": "open",
+      "to": "req"
+    },
+    {
+      "from": "req",
+      "to": "url"
+    },
+    {
+      "from": "call",
+      "to": "url"
+    },
+    {
+      "from": "url",
+      "to": "consent",
+      "label": "認可 URL"
+    },
+    {
+      "from": "consent",
+      "to": "done"
+    },
+    {
+      "from": "done",
+      "to": "same"
+    },
+    {
+      "from": "same",
+      "to": "keep",
+      "label": "はい"
+    },
+    {
+      "from": "same",
+      "to": "ng",
+      "label": "いいえ"
+    },
+    {
+      "from": "keep",
+      "to": "end"
+    }
   ],
-  "note": "実線は呼び出し、破線は戻り。B のポータルでの認証は A と同じなので省いた。"
+  "note": "開始は 2 つ。左が前もって同意する場面、右が AI の作業の途中で同意する場面。"
 }

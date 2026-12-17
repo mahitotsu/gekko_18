@@ -23,12 +23,7 @@
     {
       "id": "idn",
       "name": "Identity",
-      "sub": "OBO provider"
-    },
-    {
-      "id": "cog",
-      "name": "Cognito",
-      "sub": "トークン交換"
+      "sub": "Cognito で交換"
     },
     {
       "id": "mcp",
@@ -57,17 +52,6 @@
       "from": "gw",
       "to": "idn",
       "label": "交換を頼む"
-    },
-    {
-      "from": "idn",
-      "to": "cog",
-      "label": "交換する"
-    },
-    {
-      "from": "cog",
-      "to": "idn",
-      "label": "JWT B",
-      "type": "return"
     },
     {
       "from": "idn",

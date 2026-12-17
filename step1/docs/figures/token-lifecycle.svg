@@ -13,6 +13,8 @@
   .s1 { fill: #2a78d6; } .s2 { fill: #eb6834; } .s3 { fill: #1baf7a; } .s4 { fill: #eda100; } .s5 { fill: #e87ba4; } .gray { fill: #898781; } .onfill { fill: #0b0b0b; }
   .h1 { fill: #cde2fb; } .h2 { fill: #86b6ef; } .h3 { fill: #3987e5; } .h4 { fill: #1c5cab; } .h5 { fill: #0d366b; }
   .t1, .t2, .t3 { fill: #0b0b0b; } .t4, .t5 { fill: #ffffff; }
+  .solid { fill: #0b0b0b; } .fin { fill: none; stroke: #0b0b0b; stroke-width: 1.5; }
+  .lane { fill: #f4f3f0; stroke: #e1e0d9; stroke-width: 1; } .lane2 { fill: #fcfcfb; stroke: #e1e0d9; stroke-width: 1; } .lanehd { fill: #e1e0d9; }
   .ok { fill: #0ca30c; } .warn { fill: #fab219; } .bad { fill: #d03b3b; } .glyph { stroke: #ffffff; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
   @media (prefers-color-scheme: dark) {
     .bg { fill: #1a1a19; } .ink { fill: #f0efec; } .ink2 { fill: #c3c2b7; } .ink3 { fill: #898781; } .grid { stroke: #2c2c2a; } .axis { stroke: #383835; }
@@ -26,6 +28,8 @@
     .s1 { fill: #3987e5; } .s2 { fill: #d95926; } .s3 { fill: #199e70; } .s4 { fill: #c98500; } .s5 { fill: #d55181; }
     .h1 { fill: #0d366b; } .h2 { fill: #184f95; } .h3 { fill: #256abf; } .h4 { fill: #3987e5; } .h5 { fill: #9ec5f4; }
     .t1, .t2, .t3 { fill: #f0efec; } .t4, .t5 { fill: #0b0b0b; }
+    .solid { fill: #f0efec; } .fin { stroke: #f0efec; }
+    .lane { fill: #20201f; stroke: #2c2c2a; } .lane2 { fill: #1a1a19; stroke: #2c2c2a; } .lanehd { fill: #2c2c2a; }
   }
 </style>
 <rect class="bg" width="819" height="816"/>
