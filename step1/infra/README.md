@@ -119,6 +119,8 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | C10 | 止める利用者の `sub` を渡す（`gekko:blockedSub=<sub>`） |
 | C42 | `aws___run_script` を forbid する（`gekko:forbidAwsRunScript=true`） |
 
+- **C47（VM の外から呼ぶ）:** 利用者の web クライアントの戻り先に `http://localhost:8765/callback` を一時的に足す。検証の担当者が、自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行し、表示された URL でサインインする。スクリプトは、トークンを表示せずに両方の Gateway を呼び、状態コードだけを出す。終わったら、戻り先を外す。
+
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は文書で確かめておらず、既定は `aws-mcp` にした。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直し、使った名前を記録に書く（検証計画の制約）。
 - **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作り、`client_id` と `client_secret` を JSON で持つシークレットを Secrets Manager に置く。その名前を `gekko:githubSecretName` に入れてデプロイすると、Consent portal もできる。出力 `GithubCallbackUrl` を、OAuth アプリのコールバック URL に登録する。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
