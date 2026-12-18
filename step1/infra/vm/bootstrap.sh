@@ -19,8 +19,6 @@ OWNER_SUB=$(wait_long param "$GEKKO_OWNER_SUB_PARAM")
 INFERENCE_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/inference-url")
 MCP_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/mcp-url")
 c() { echo "$CONF" | json "$1"; }
-SECRET_JSON=$(wait_long aws secretsmanager get-secret-value --secret-id "$(c client_secret_arn)" --query SecretString --output text)
-CLIENT_SECRET=$(echo "$SECRET_JSON" | json client_secret)
 
 # ---- スワップ 2 GB（t3a.small はメモリ 2 GB。code-server、Claude Code、Docker を同時に動かすため）
 if [ ! -f /swapfile ]; then
@@ -69,16 +67,16 @@ install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code
 install -m 644 $VM/claude/managed-settings.json $VM/claude/managed-mcp.json /etc/claude-code/
 git config --system core.hooksPath /etc/gekko/git-hooks
 
-# ---- トークンプロキシ（4-11、5 章）: 設定とクライアントの秘密は root:tokenproxy 640。トークンはファイルに置かない
+# ---- トークンプロキシ（4-11、5 章）: 設定は root:tokenproxy 640。web クライアントは公開クライアント（PKCE）で、秘密はない。トークンはファイルに置かない
 install -d -o root -g tokenproxy -m 750 /etc/tokenproxy
 GW_HOST=$(python3 -c "import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).netloc)" "$INFERENCE_URL")
 MCP_HOST=$(python3 -c "import sys,urllib.parse as u; print(u.urlparse(sys.argv[1]).netloc)" "$MCP_URL")
 umask 077
-python3 - "$CONF" "$CLIENT_SECRET" "$OWNER_SUB" "$GW_HOST" "$MCP_HOST" <<'PY' > /etc/tokenproxy/client.json
+python3 - "$CONF" "$OWNER_SUB" "$GW_HOST" "$MCP_HOST" <<'PY' > /etc/tokenproxy/client.json
 import json, sys
 c = json.loads(sys.argv[1])
-sec, owner_sub, gw, mcp = sys.argv[2:]
-print(json.dumps({"owner_sub": owner_sub, "site_url": c["site_url"], "client_id": c["client_id"], "client_secret": sec,
+owner_sub, gw, mcp = sys.argv[2:]
+print(json.dumps({"owner_sub": owner_sub, "site_url": c["site_url"], "client_id": c["client_id"],
                   "cognito_domain": c["cognito_domain"], "scopes": c["scopes"],
                   "inference_base": f"https://{gw}/inference", "mcp_base": f"https://{mcp}"}))
 PY

@@ -35,7 +35,7 @@ npm ci
 npx cdk bootstrap                        # そのアカウントとリージョンで初めて使うときだけ
 npm run build && npm run synth           # 型の検査と合成（cdk-nag の検査も走る）
 npx cdk deploy Gekko18Network Gekko18Identity
-scripts/create-test-users.sh             # dev-a と dev-b を作り、sub を SSM に書く
+scripts/create-test-users.sh --set-password   # dev-a と dev-b を作り、パスワードを入力し、sub を SSM に書く
 scripts/stage-artifacts.sh               # ソフトを取り、S3 の artifacts/ に上げる
 npx cdk deploy --all
 ```
@@ -43,7 +43,7 @@ npx cdk deploy --all
 利用者を先に作るのは、VM の所有者の照合と終了時の失効が、利用者の `sub` を使うからである（設計書 4-2、5 章）。`sub` は利用者を作るまで決まらないので、`create-test-users.sh` が SSM の `/gekko18/<利用者>/owner-sub` に書く。VM は起動時に、この値を最長 45 分待つ。
 
 期待する結果は次のとおり。
-- `create-test-users.sh` が、利用者ごとに「作った」と「sub を書いた」と出す。パスワードは Parameter Store の SecureString `/gekko18/<利用者>/password` にあり、画面には出ない。サインインするときは、Systems Manager のコンソールの Parameter Store で、そのパラメーターの「復号化された値を表示」で取り出す。
+- `create-test-users.sh` が、利用者ごとに「作った」「パスワードを設定した」「sub を書いた」と出す。パスワードは Cognito だけが持ち、ほかには保存しない。`--set-password` は入力を求めるので、検証の担当者が自分の端末で実行する。パスワードを変えるときも、同じように実行する。
 - `cdk deploy --all` の出力に、利用者ごとの `SiteUrl`（`https://<利用者>.<domain>`）と、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。DevEnv のデプロイは CloudFront を作らないので、数分で終わる。
 - VM が起動すると、Front の Lambda が Cloud Map の `<利用者>.vm.gekko18.internal` に登録し、中継がその VM に渡せるようになる。VM の起動処理は、デプロイの後に 10 分ほどかかる。ログは VM の `/var/log/gekko-bootstrap.log` にあり、最後の行が `gekko bootstrap done` になる。
 
@@ -76,7 +76,7 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 | 中継の EC2 t4g.nano（オンデマンド）と EBS 8 GB | 1 | 0.007 ドル |
 | 合計 | | 約 0.05 ドル（1 日約 1.1 ドル） |
 
-ほかに、Secrets Manager のシークレット（利用者ごとの web クライアントの 1 個と、credential provider の分。合わせて約 4 個）が、1 個あたり月 0.40 ドルかかる。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
+ほかに、Secrets Manager のシークレット（credential provider の分。約 2 個）が、1 個あたり月 0.40 ドルかかる。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
 
 消すときは、次を実行する。S3、EFS、Cognito、ロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
 - Cloud Map のサービス: 登録の Lambda が利用者ごとに作る。残っていると名前空間を消せないので、VM を消した後、Front を消す前に消す。
@@ -96,7 +96,7 @@ for s in $(aws servicediscovery list-services --region ap-northeast-1 \
 done
 npx cdk destroy --all
 for u in dev-a dev-b; do
-  aws ssm delete-parameters --region ap-northeast-1 --names /gekko18/$u/password /gekko18/$u/owner-sub
+  aws ssm delete-parameter --region ap-northeast-1 --name /gekko18/$u/owner-sub
 done
 ```
 

@@ -3,7 +3,7 @@
 トークンプロキシ（設計書 4-11、5 章）。dev と別の OS ユーザー tokenproxy で動き、次の 3 つの口を 127.0.0.1 だけで待つ。
 
 - 127.0.0.1:9000 → サインインの受け口。nginx の auth_request と /_auth/ から呼ばれる
-    /_auth/login     Cognito の Managed Login へ送る（認可コードフロー）
+    /_auth/login     Cognito の Managed Login へ送る（認可コードフローと PKCE。web クライアントは公開クライアントで、秘密を持たない）
     /_auth/callback  コードをトークンに換え、sub が VM の所有者の sub と一致するときだけセッションを作る（C19）
     /_auth/check     セッションの確認（nginx の auth_request）
     /_auth/logout    セッションを消す
@@ -13,10 +13,11 @@
 トークンはファイルに置かず、このプロセスのメモリーにだけ持つ。サインインのたびに最後の 1 組で置き換え、
 期限の 2 分前にリフレッシュトークンで取り直す（C6）。プロセスが止まるとトークンは消え、サインインし直しになる（C45）。
 Gateway へは、受けた要求の Authorization と x-api-key を捨て、アクセストークンを付けて送る（C34）。応答はストリームのまま返す（SSE）。
-設定は /etc/tokenproxy/client.json（root:tokenproxy 640）。トークンもクライアントの秘密もログに出さない。
+設定は /etc/tokenproxy/client.json（root:tokenproxy 640。秘密は入っていない）。トークンもコードもログに出さない。
 """
 from __future__ import annotations
 import base64
+import hashlib
 import http.client
 import http.server
 import json
@@ -34,7 +35,7 @@ HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te"
        "host", "authorization", "x-api-key", "content-length"}
 _lock = threading.Lock()
 _tok = {"access": None, "refresh": None, "exp": 0}
-_states: dict[str, tuple[str, float]] = {}
+_states: dict[str, tuple[str, float, str]] = {}  # state → (戻り先, 期限, PKCE の code_verifier)
 _sessions: dict[str, float] = {}
 
 
@@ -45,11 +46,11 @@ def _claims(jwt: str) -> dict:
 
 
 def _token_request(form: dict) -> dict:
-    basic = base64.b64encode(f"{CONF['client_id']}:{CONF['client_secret']}".encode()).decode()
+    # 公開クライアントなので、クライアントの認証はない。コードの交換は PKCE の code_verifier で、この要求の主を確かめる
     req = urllib.request.Request(
         f"{CONF['cognito_domain']}/oauth2/token",
         data=urllib.parse.urlencode({**form, "client_id": CONF["client_id"]}).encode(),
-        headers={"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"})
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
 
@@ -101,18 +102,21 @@ class AuthHandler(http.server.BaseHTTPRequestHandler):
             return self._send(200 if self._session() else 401)
         if url.path == "/_auth/login":
             state = secrets.token_urlsafe(24)
+            verifier = secrets.token_urlsafe(64)  # 86 文字。RFC 7636 の 43〜128 文字に収まる
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
             rd = q.get("rd", "/")
-            _states[state] = (rd if rd.startswith("/") and not rd.startswith("//") else "/", time.time() + 600)
+            _states[state] = (rd if rd.startswith("/") and not rd.startswith("//") else "/", time.time() + 600, verifier)
             loc = f"{CONF['cognito_domain']}/oauth2/authorize?" + urllib.parse.urlencode({
                 "response_type": "code", "client_id": CONF["client_id"], "redirect_uri": redirect_uri,
-                "scope": CONF["scopes"], "state": state})
+                "scope": CONF["scopes"], "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})
             return self._send(302, "", {"Location": loc})
         if url.path == "/_auth/callback":
             st = _states.pop(q.get("state", ""), None)
             if not st or st[1] < time.time() or "code" not in q:
                 return self._send(400, "サインインをやり直してください。")
             try:
-                tokens = _token_request({"grant_type": "authorization_code", "code": q["code"], "redirect_uri": redirect_uri})
+                tokens = _token_request({"grant_type": "authorization_code", "code": q["code"], "redirect_uri": redirect_uri,
+                                         "code_verifier": st[2]})
             except Exception as e:
                 print(f"code exchange failed: {type(e).__name__}", flush=True)
                 return self._send(502, "サインインに失敗しました。やり直してください。")

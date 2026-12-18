@@ -2,7 +2,6 @@ import { CfnOutput, Duration, Stack, StackProps, Tags } from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
@@ -88,13 +87,14 @@ export class DevEnvStack extends Stack {
     );
 
 
-    // 開発者の web クライアント。トークンプロキシが、サインイン（認可コード）と取り直し（リフレッシュ）に使う
+    // 開発者の web クライアント。トークンプロキシが、サインイン（認可コードと PKCE）と取り直し（リフレッシュ）に使う。
+    // 公開クライアントにして、秘密を持たない。秘密は VM に置くしかなく、AI もインスタンスロールで読めたので、守りにならなかった（設計書 4-3）
     const gatewayInvoke = new cognito.ResourceServerScope({ scopeName: 'invoke', scopeDescription: '' });
     const whoamiRead = new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: '' });
     const client = new cognito.UserPoolClient(this, 'WebClient', {
       userPool: identity.userPool,
       userPoolClientName: `web-${user}`,
-      generateSecret: true,
+      generateSecret: false,
       authFlows: {},
       oAuth: {
         flows: { authorizationCodeGrant: true },
@@ -110,12 +110,10 @@ export class DevEnvStack extends Stack {
       idTokenValidity: Duration.minutes(cfg.accessTokenMinutes),
       refreshTokenValidity: Duration.days(1),
     });
+    // VM は起動時に client_id を設定に書くので、クライアントが作り直されたら VM も入れ替える
+    instance.userData.addCommands(`# client: ${client.userPoolClientId}`);
     new cognito.CfnManagedLoginBranding(this, 'Branding', {
       userPoolId: identity.userPool.userPoolId, clientId: client.userPoolClientId, useCognitoProvidedValues: true,
-    });
-    const clientSecret = new secretsmanager.Secret(this, 'WebClientSecret', {
-      secretName: `${cfg.prefix}/${user}/web-client`,
-      secretObjectValue: { client_secret: client.userPoolClientSecret },
     });
 
     // VM が起動時に読む設定（秘密は入れない）
@@ -126,7 +124,6 @@ export class DevEnvStack extends Stack {
         region: this.region,
         site_url: siteUrl,
         client_id: client.userPoolClientId,
-        client_secret_arn: clientSecret.secretArn,
         cognito_domain: identity.domainUrl,
         user_pool_id: identity.userPool.userPoolId,
         scopes: `openid ${identity.gatewayScope} ${identity.whoamiScope}`,
@@ -136,7 +133,7 @@ export class DevEnvStack extends Stack {
       }),
     });
 
-    // VM のロールに足す権限は、起動時に読む自分の設定と秘密、ソフトの置き場の読み取りだけ（Bedrock も AWS の操作も付けない。設計書 4-3）
+    // VM のロールに足す権限は、起動時に読む自分の設定、ソフトの置き場の読み取りだけ（Bedrock も AWS の操作も付けない。設計書 4-3）
     const p = new iam.Policy(this, 'VmReads', {
       statements: [
         new iam.PolicyStatement({
@@ -146,10 +143,6 @@ export class DevEnvStack extends Stack {
             `arn:aws:ssm:${this.region}:${this.account}:parameter${ownerSubParam}`,
             `arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/gateway/*`,
           ],
-        }),
-        new iam.PolicyStatement({
-          actions: ['secretsmanager:GetSecretValue'],
-          resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:${cfg.prefix}/${user}/web-client-*`],
         }),
         new iam.PolicyStatement({
           actions: ['s3:GetObject', 's3:ListBucket'],

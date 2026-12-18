@@ -1,19 +1,27 @@
 #!/bin/bash
 # 検証用の利用者（cdk.json の gekko:users、既定は dev-a と dev-b）を Cognito に作る。
-# パスワードは表示せず、SSM Parameter Store の SecureString /gekko18/<利用者>/password に入れる（無料の標準パラメーター、鍵は aws/ssm）。
-# VM のロールには、このパラメーターを読ませない。VM のロールの ssm:GetParameter を /gekko18/<利用者>/* に広げると、AI が読めるようになる。
+# パスワードは Cognito だけが持つ。このスクリプトはパスワードを作らず、どこにも保存しない。
 # 所有者の照合と終了時の失効のために、利用者の sub を SSM の /gekko18/<利用者>/owner-sub に書く（設計書 4-2、5 章）。
 # VM は起動時にこの値を待つので、Gekko18Dev-* をデプロイする前か、デプロイの直後に実行する。
-# 何度実行してもよい。すでにいる利用者は作らない。パスワードのパラメーターがある利用者は、パスワードも変えない。
-# パラメーターがない利用者（Secrets Manager に置いていた頃に作った利用者を含む）は、パスワードを作り直して書く。sub は毎回書き直す。
-# 使い方: scripts/create-test-users.sh [利用者 ...]
+# 何度実行してもよい。すでにいる利用者は作らない。sub は毎回書き直す。
+#
+# 使い方:
+#   scripts/create-test-users.sh [利用者 ...]                 利用者を作り、sub を書く
+#   scripts/create-test-users.sh --set-password [利用者 ...]  あわせて、パスワードを端末で入力して設定する
+# --set-password は、検証の担当者が自分の端末で実行する。入力は画面に出ない。
+# 新しく作った利用者は、パスワードを設定するまでサインインできない。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REGION=ap-northeast-1
 export AWS_DEFAULT_REGION=$REGION
 
+SET_PASSWORD=false
+if [ "${1:-}" = "--set-password" ]; then SET_PASSWORD=true; shift; fi
 if [ $# -gt 0 ]; then USERS=("$@"); else
   IFS=, read -ra USERS <<< "$(node -e 'console.log(require("./cdk.json").context["gekko:users"])')"
+fi
+if $SET_PASSWORD && [ ! -t 0 ]; then
+  echo "--set-password は、入力できる端末で実行する" >&2; exit 1
 fi
 POOL=$(aws cloudformation describe-stacks --stack-name Gekko18Identity \
   --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text)
@@ -27,26 +35,26 @@ write_sub() {
 }
 
 set_password() {
-  local pw name="/gekko18/$1/password"
-  # 記号を含む 24 文字。Cognito の既定のパスワード規則を満たす（乱数を返す API で、シークレットは作らない）
-  pw=$(aws secretsmanager get-random-password --password-length 24 --require-each-included-type \
-    --exclude-characters '"'"'"'\`$' --query RandomPassword --output text)
-  aws ssm put-parameter --name "$name" --type SecureString --value "$pw" --overwrite >/dev/null
+  local pw pw2
+  while true; do
+    read -rsp "$1 のパスワード（Cognito の規則: 8 文字以上、大文字、小文字、数字、記号）: " pw; echo
+    read -rsp "$1 のパスワード（確認）: " pw2; echo
+    [ "$pw" = "$pw2" ] && break
+    echo "一致しない。もう一度入れる"
+  done
+  # 引数に渡すので、実行中は同じマシンの ps から見える。自分の端末で実行する前提
   aws cognito-idp admin-set-user-password --user-pool-id "$POOL" --username "$1" --password "$pw" --permanent
-  echo "$1: パスワードを Parameter Store の $name に書いた"
+  unset pw pw2
+  echo "$1: パスワードを設定した"
 }
 
 for u in "${USERS[@]}"; do
   if aws cognito-idp admin-get-user --user-pool-id "$POOL" --username "$u" >/dev/null 2>&1; then
-    if aws ssm get-parameter --name "/gekko18/$u/password" >/dev/null 2>&1; then
-      echo "$u: すでにいる（パスワードは変えない）"
-    else
-      set_password "$u"
-    fi
-    write_sub "$u"; continue
+    echo "$u: すでにいる"
+  else
+    aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$u" --message-action SUPPRESS >/dev/null
+    echo "$u: 作った"
   fi
-  aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$u" --message-action SUPPRESS >/dev/null
-  echo "$u: 作った"
-  set_password "$u"
+  if $SET_PASSWORD; then set_password "$u"; fi
   write_sub "$u"
 done
