@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "段階 1 のネットワークの制限（受信、送信、Gateway の入口）",
-  "desc": "受信は、CloudFront の VPC オリジンである中継の nginx からだけ許し、ほかの開発者の VM からの受信は拒否する。送信は HTTPS をどこへでも、EFS を VPC の中へ許す。DNS Firewall は許可したドメインだけを名前解決する。Gateway は、開発者の VM の Elastic IP 以外からの呼び出しを拒否する。",
+  "desc": "受信は、CloudFront の VPC オリジンである中継の nginx からだけ許し、ほかの開発者の VM からの受信は拒否する。送信は HTTPS をどこへでも、EFS を VPC の中へ許す。DNS Firewall は許可したドメインだけを名前解決する。VM は起動のたびに変わる公開 IP で外に出る。Gateway は、自分の Cognito が発行したトークンだけを受け、呼び出し元の IP は見ない。このため、盗まれたトークンは VM の外からも使える。",
   "nodes": [
     {
       "id": "dev",
@@ -37,7 +37,7 @@
       "col": 0,
       "lines": [
         "開発者 B の VM",
-        "Elastic IP"
+        "公開 IP（起動ごとに変わる）"
       ]
     },
     {
@@ -46,7 +46,7 @@
       "col": 1,
       "lines": [
         "開発者 A の VM",
-        "Elastic IP"
+        "公開 IP（起動ごとに変わる）"
       ],
       "cls": "k1"
     },
@@ -56,7 +56,7 @@
       "col": 3,
       "lines": [
         "Gateway",
-        "VM の Elastic IP だけ許可"
+        "自分の Cognito のトークンだけ"
       ],
       "cls": "k2"
     },
@@ -139,8 +139,7 @@
     {
       "from": "pc",
       "to": "gw",
-      "label": "拒否",
-      "dotted": true
+      "label": "盗まれたトークンは通る"
     }
   ],
   "legend": [
@@ -153,5 +152,5 @@
       "name": "Gateway の入口"
     }
   ],
-  "note": "点線は止める通信。Gateway は共有なので、B の VM の Elastic IP からも呼べる。"
+  "note": "点線は止める通信。Gateway は IP を見ないので、トークンがあれば B の VM や VM の外からも呼べる。"
 }

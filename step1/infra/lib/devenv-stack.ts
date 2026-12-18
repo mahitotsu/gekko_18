@@ -43,7 +43,8 @@ export class DevEnvStack extends Stack {
     const instance = new ec2.Instance(this, 'Vm', {
       vpc: network.vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
-      associatePublicIpAddress: false,
+      // 外へは、起動時に自動で割り当てる公開 IP で出る。VM を終了すると IP も料金もなくなる（設計書 4-5）
+      associatePublicIpAddress: true,
       instanceType: new ec2.InstanceType(cfg.instanceType),
       machineImage: ec2.MachineImage.latestAmazonLinux2023(),
       role: base.role,
@@ -70,8 +71,6 @@ export class DevEnvStack extends Stack {
       });
       cfnVm.launchTemplate = { launchTemplateId: lt.launchTemplateId, version: lt.latestVersionNumber };
     }
-    // 外へは利用者の Elastic IP で出る。Gateway はこの IP からの呼び出しだけを受ける（設計書 4-5）
-    new ec2.CfnEIPAssociation(this, 'EipAssoc', { allocationId: base.eip.attrAllocationId, instanceId: instance.instanceId });
     // VM の管理（失効の Lambda）は、Owner から所有者の sub を引く（設計書 5 章）
     Tags.of(instance).add('Owner', user);
     Tags.of(instance).add('Name', `${cfg.prefix}-${user}`);

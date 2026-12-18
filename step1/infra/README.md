@@ -5,7 +5,7 @@
 ## 要旨
 - **作るもの:** 7 種類のスタックで、VPC、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM を作る（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。VM は、利用者を作るときに記録した `sub` を待つ（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
-- **費用:** 時間で課金される資源は、1 時間あたり約 0.05 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vm中継elastic-ipebs-だけ)）。
+- **費用:** 時間で課金される資源は、1 時間あたり約 0.05 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vm中継vm-の公開-ipebs-だけ)）。
 - **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
 
 ## 1. スタックは 7 種類で、DevEnv は開発者ごとに 1 つできる
@@ -13,13 +13,13 @@
 
 | スタック | 主な中身 |
 |---|---|
-| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール、利用者ごとの Elastic IP |
+| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
 | Gekko18Cert | 入口の証明書（`*.gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
 | Gekko18Front | 全員に共通の入口。CloudFront 1 つ（代替ドメイン `*.<domain>`）、VPC オリジンにした中継の nginx（t4g.nano、公開 IP なし）、公開ゾーンのワイルドカードのレコード、Cloud Map の名前空間、VM を Cloud Map に登録する Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
 | Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
-| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、credential provider、Consent portal（GitHub を使うときだけ） |
-| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM、Elastic IP の割り当て、利用者の web クライアント、VM が読む設定（SSM パラメーター）。VM を作り直しても、入口（Front）は変わらない |
+| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、リソースポリシー（自分の Cognito が発行し、scope `gateway/invoke` を持つトークンだけを受ける）、credential provider、Consent portal（GitHub を使うときだけ） |
+| Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM（起動時に公開 IP を自動で割り当てる）、利用者の web クライアント、VM が読む設定（SSM パラメーター）。VM を作り直しても、入口（Front）は変わらない |
 
 VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の `vm/` に上がる。VM は起動時に `vm/bootstrap.sh` を動かし、S3 の `artifacts/` からソフトを入れる。
 
@@ -65,13 +65,13 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
-## 4. 時間で課金されるのは VM、中継、Elastic IP、EBS だけ
-次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。Elastic IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
+## 4. 時間で課金されるのは VM、中継、VM の公開 IP、EBS だけ
+次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。VM の公開 IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。VM を終了すると、公開 IP の料金もなくなる。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
 | EC2 t3a.small（スポット） | 2 | 0.019 ドル（変動する） |
-| Elastic IP（パブリック IPv4） | 2 | 0.010 ドル |
+| VM の公開 IP（パブリック IPv4） | 2 | 0.010 ドル |
 | EBS gp3 30 GB | 2 | 0.008 ドル |
 | 中継の EC2 t4g.nano（オンデマンド）と EBS 8 GB | 1 | 0.007 ドル |
 | 合計 | | 約 0.05 ドル（1 日約 1.1 ドル） |

@@ -10,12 +10,10 @@ import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
 import { IdentityStack } from './identity-stack.js';
-import { NetworkStack } from './network-stack.js';
 import { ToolsStack } from './tools-stack.js';
 
 export interface GatewayStackProps extends StackProps {
   readonly cfg: PocConfig;
-  readonly network: NetworkStack;
   readonly identity: IdentityStack;
   readonly tools: ToolsStack;
 }
@@ -40,12 +38,12 @@ const AWS_MCP_READ_ACTIONS = ['ec2:Describe*', 's3:ListAllMyBuckets', 's3:GetBuc
 
 /**
  * 推論用と MCP 用の 2 つの Gateway。受け入れは Cognito の JWT で、スコープ gateway/invoke を持つものだけ。
- * どちらも、利用者の VM の Elastic IP 以外からの呼び出しをリソースポリシーで拒否する（設計書 4-5、C5）。
+ * どちらも、自分の Cognito のトークン以外をリソースポリシーで拒否する（設計書 4-5、C5）。
  */
 export class GatewayStack extends Stack {
   constructor(scope: Construct, id: string, props: GatewayStackProps) {
     super(scope, id, props);
-    const { cfg, network, identity, tools } = props;
+    const { cfg, identity, tools } = props;
 
     // 実行ロールは、この Gateway の全ターゲットで共有され、その権限が上限になる（設計書 4-8、S5）
     const role = new iam.Role(this, 'GatewayRole', {
@@ -107,19 +105,31 @@ export class GatewayStack extends Stack {
     const authorizer = {
       customJwtAuthorizer: { discoveryUrl: identity.discoveryUrl, allowedScopes: [identity.gatewayScope] },
     };
-    // Gateway は全員で共有するので、許す IP は全開発者の VM の Elastic IP になる（設計書 4-5、C38）
-    const vmIps = cfg.users.map((u) => `${network.users[u].eip.attrPublicIp}/32`);
-    const restrictToVmIps = (name: string, gw: agentcore.CfnGateway) => {
+    // 自分の Cognito が発行し、スコープ gateway/invoke を持つトークンだけを受ける（設計書 4-5）。
+    // Authorizer と同じ確認を、設定の誤りに備えて重ねる。盗まれたトークンは止められない。
+    // 呼び出し元を VPC に限る本来の形（インターフェイス型の VPC エンドポイントと aws:SourceVpce）は、固定費で見送る
+    const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${identity.userPool.userPoolId}`;
+    const restrictToOwnTokens = (name: string, gw: agentcore.CfnGateway) => {
+      const base = { Principal: '*', Action: 'bedrock-agentcore:InvokeGateway', Resource: gw.attrGatewayArn };
       new agentcore.CfnResourcePolicy(this, `${name}Policy`, {
         resourceArn: gw.attrGatewayArn,
         policy: this.toJsonString({
           Version: '2012-10-17',
           Statement: [
-            { Sid: 'AllowFromVmIps', Effect: 'Allow', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
-              Resource: gw.attrGatewayArn, Condition: { IpAddress: { 'aws:SourceIp': vmIps } } },
-            { Sid: 'DenyOtherIps', Effect: 'Deny', Principal: '*', Action: 'bedrock-agentcore:InvokeGateway',
-              Resource: gw.attrGatewayArn,
-              Condition: { NotIpAddress: { 'aws:SourceIp': vmIps }, Bool: { 'aws:ViaAWSService': 'false' } } },
+            { Sid: 'AllowOwnTokens', Effect: 'Allow', ...base, Condition: {
+              StringEquals: { 'bedrock-agentcore:InboundJwtClaim/iss': issuer },
+              'ForAnyValue:StringEquals': { 'bedrock-agentcore:InboundJwtClaim/scope': identity.gatewayScope },
+            } },
+            { Sid: 'DenyOtherIssuers', Effect: 'Deny', ...base, Condition: {
+              StringNotEquals: { 'bedrock-agentcore:InboundJwtClaim/iss': issuer },
+              Bool: { 'aws:ViaAWSService': 'false' },
+            } },
+            // scope の主張がないトークンも拒否する（開発者ガイドの RCP の例と同じ形）
+            { Sid: 'DenyWithoutGatewayScope', Effect: 'Deny', ...base, Condition: {
+              Null: { 'bedrock-agentcore:InboundJwtClaim/iss': 'false' },
+              'ForAllValues:StringNotEquals': { 'bedrock-agentcore:InboundJwtClaim/scope': identity.gatewayScope },
+              Bool: { 'aws:ViaAWSService': 'false' },
+            } },
           ],
         }),
       });
@@ -180,7 +190,7 @@ export class GatewayStack extends Stack {
       dimensionKeys: ['$.context.jwt.sub'],
       entries,
     });
-    restrictToVmIps('Inference', inference);
+    restrictToOwnTokens('Inference', inference);
     deliverLogs('Inference', inference);
 
     // ---------------- 送信側の認証情報（Identity） ----------------
@@ -442,7 +452,7 @@ export class GatewayStack extends Stack {
       });
       targets.forEach((t) => p.addResourceDependency(t));
     }
-    restrictToVmIps('Mcp', mcp);
+    restrictToOwnTokens('Mcp', mcp);
     deliverLogs('Mcp', mcp);
 
     // VM は起動時にこれを読む（スタック間の参照を作らないため）

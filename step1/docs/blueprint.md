@@ -6,7 +6,7 @@
 - **範囲:** 統制に使う層は、EC2、Gateway と Identity、ネットワーク、VM の中の OS ユーザーの分離だけである。VM の中で AI のファイルや宛先を絞る仕組みは使わない。
 - **柱 1、秘密を AI から隠す:** 上流の認証情報は Gateway と Identity にだけ置く。Gateway 用のトークンは、開発者と別の OS ユーザーで動くトークンプロキシだけが持つ。
 - **柱 2、Gateway を通る呼び出しに ID を届ける:** 開発者の ID を OBO、3LO、2LO で MCP サーバーまで届ける。Gateway を通る呼び出しでは、AI はほかの利用者を名乗れない。AI が開発者として動くことと、Gateway を通らない経路（git の認証情報、IMDS）は、この柱の外にある（4-8）。
-- **外への通信:** VM は Elastic IP でインターネットに出る。セキュリティグループはプロトコルとポートだけで絞る。
+- **外への通信:** VM は、起動時に自動で割り当てる公開 IP でインターネットに出る。セキュリティグループはプロトコルとポートだけで絞る。
 - **防げないこと:** 任意の宛先への HTTPS、push 先の固定、AI による開発者のファイルの読み取りなどは防げない。理由と、本来担う層は 6 章に書く。
 
 ## 1. 背景と範囲
@@ -21,7 +21,7 @@ AI は信頼しない。開発者本人は信頼する。AI は開発者と同�
 | 許可外の宛先へデータを送る | ソースコード、社内データ | 防げない（6 章） |
 | ほかの利用者を名乗って下流のツールを呼ぶ | MCP サーバーの認可と監査 | Gateway の署名の検証と、Gateway が作る ID。Gateway を通る呼び出しだけに効く（4-8） |
 | 許可外のツールや破壊的な操作を呼ぶ | 外部サービス、リポジトリ | Gateway の Cedar ポリシー。Gateway を通る呼び出しだけに効く |
-| 盗んだトークンを VM の外で使う | Gateway 経由の権限 | Gateway のリソースポリシー（VM の Elastic IP に限る） |
+| 盗んだトークンを VM の外で使う | Gateway 経由の権限 | 止めない（9 章）。本来は、Gateway を VPC エンドポイントからだけ受ける（4-5） |
 | ほかの開発者の環境へ横移動する | ほかの VM、EFS | セキュリティグループ、EFS のアクセスポイント、最小のインスタンスロール |
 
 ### 1-2. 統制の原則を、段階 1 では次のように当てはめる
@@ -69,7 +69,17 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 ### 4-1. 利用者は Cognito だけで識別する
 **決定:** 利用者の ID は Cognito ユーザープールだけで管理する。機能プランは、ID の伝搬で使うトークン交換の前提である Essentials 以上にする（S12）。MFA は本番で必須にし、PoC では使わない。
 
-- **検証:** アクセストークンは、ユーザープールの JWKS で署名を検証できる（S9）。`sub`、`client_id`、`scope`、グループを、Cedar とレート制限の判定に使う。
+- **検証:** アクセストークンは、ユーザープールの JWKS で署名を検証できる（S9）。`sub` と `username` を、Cedar、レート制限、記録に使う。
+- **トークンの構造:** scope には、どの API を呼べるかの大まかな境界だけを書く。何を許すかは Cedar に書き、トークンには書かない（S53、S54）。次の表に、運ぶものと使う場所を示す。
+
+| 運ぶもの | クレーム | 中身 | 使う場所 |
+|---|---|---|---|
+| 発行元 | `iss` | このユーザープール | Gateway の Authorizer とリソースポリシー（4-5） |
+| 宛先 | `scope` | `gateway/invoke` の 1 つ。OBO で呼ぶ下流ごとに 1 つ足す（今は `whoami/read`） | Authorizer とリソースポリシー。OBO の交換 |
+| 誰か | `sub`、`username` | 利用者 | Cedar、レート制限、記録 |
+
+- **scope を増やさない:** OBO で呼ぶ下流の scope は、read と write に分けず、サーバーごとに 1 つにする。Cognito のトークン交換は scope を絞ることしかできないので、下流の scope は元のトークンに要る（S55）。権限ごとに scope を作ると、組み合わせが増え、トークンも膨らむ。推論用と MCP 用の Gateway も分けない。同じトークンプロキシが同じトークンで呼ぶので、分けても盗まれたときの被害は減らない。
+- **ロールは要件ができたら使う:** 利用者によって許すツールを変える要件ができたら、Cognito のグループ（`cognito:groups`）を Cedar で見る（S56、S57）。段階 1 には要件がないので、グループは作らない。承認者のロールは Gateway に作らない。Gateway は開発者と AI を見分けられず、承認者の AI も承認できてしまうからである。誰が承認できるかは、GitHub のブランチの保護と CODEOWNERS で決める。
 - **失効:** JWT の検証は失効を確かめない（S10）。アクセストークンの有効期間は 5 分〜1 日で、デフォルトは 60 分である（S11）。持ち方と更新は 5 章に書く。
 
 ### 4-2. Web 接続は共通の CloudFront と中継の nginx で受け、開発者ごとのサブドメインで VM に振り分ける
@@ -127,14 +137,17 @@ AI がいる場所（開発者ごとの EC2）と、秘密と ID を作る場所
 ### 4-4. 永続ストレージは利用者ごとの EFS アクセスポイントにする
 **決定:** ワークスペースは EFS に置き、利用者ごとのアクセスポイントでルートディレクトリと POSIX ユーザーを固定する（S18）。ファイルシステムポリシーで、その利用者の VM のロールからだけマウントを許す。暗号化とバックアップを有効にする。Docker のデータ（4-10）、トークン、`~/.aws` などの認証情報は、EFS に置かず VM と一緒に消す。
 
-### 4-5. ネットワークは Elastic IP で外に出し、プロトコルとポートだけで絞る
-**決定:** VM ごとに Elastic IP を付けて外に出す。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので使わない（[統制の原則](../../docs/principles.md) の 5 章）。時間で課金されるもののうち、例外は入口の中継 1 台である（4-2、8 章）。S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
+### 4-5. ネットワークは VM の公開 IP で外に出し、プロトコルとポートだけで絞る
+**決定:** VM は、起動時に自動で割り当てる公開 IP で外に出る。IP は起動のたびに変わり、VM を終了すると IP も料金もなくなる。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので使わない（[統制の原則](../../docs/principles.md) の 5 章）。時間で課金されるもののうち、例外は入口の中継 1 台である（4-2、8 章）。S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
 
-![受信は中継からだけ、送信は 443 をどこへでも、Gateway は VM の Elastic IP だけを許す](figures/network.svg)
+![受信は中継からだけ、送信は 443 をどこへでも、Gateway は自分の Cognito のトークンだけを受ける](figures/network.svg)
 
 - **セキュリティグループ:** VM の受信は、中継のセキュリティグループからの TCP 80 だけを許す。同じセキュリティグループからも受けず、ほかの VM の AI から届かないようにする。送信は TCP 443 をどこへでも、TCP 2049 を VPC の中へ許す。宛先は絞らない。中継の受信は CloudFront の VPC オリジンからだけで、送信は VPC の中への TCP 80 と S3 への TCP 443 だけである。
 - **DNS Firewall:** 許可したドメインだけを名前解決し、DNS クエリに載せる持ち出しを塞ぐ。VPC 全体に効くので、中継が VM を引く Cloud Map の名前空間も許可に含める（4-2）。許可したドメインが CNAME で指す先（CDN の名前など）は、許可リストに書かずに通す。書かないと、`auth.docker.io` のように許可したドメインでも引けなくなる。その代わり、CNAME の先は許可したドメインの持ち主が決める。IP の直接指定は止めないので、宛先を限る層とは扱わない（6 章）。
-- **Gateway のリソースポリシー:** Gateway はデフォルトでインターネットに公開されるので、VM の Elastic IP（`aws:SourceIp`）以外からの呼び出しを拒否する。Gateway は全員で共有するので、許す IP は全開発者の VM の Elastic IP になり、ある開発者のトークンはほかの開発者の VM からも使える。Gateway がこの条件で拒否することは、C5 で確かめる。
+- **Gateway のリソースポリシー:** Gateway はデフォルトでインターネットに公開される。本来の形は、インターフェイス型の VPC エンドポイントを置き、そこを通る呼び出し（`aws:SourceVpce`）だけを受けることである（S58）。これで、盗まれたトークンを VM の外から使えなくなる。段階 1 では、固定費のためにこの形を見送る（[統制の原則](../../docs/principles.md) の 5 章）。
+  - **段階 1 の条件:** 自分のユーザープールが発行し（`InboundJwtClaim/iss`）、scope に `gateway/invoke` を持つトークンだけを受ける（S58）。Authorizer と同じ確認で、設定を誤ったときの備えにしかならない。盗まれたトークンは条件を満たすので止められない（9 章）。
+  - **使えない条件:** JWT で受ける Gateway では、`aws:SourceAccount` や `aws:PrincipalAccount` のような呼び出し元の AWS の ID の条件に値が入らない（S59）。VM の IP（`aws:SourceIp`）は起動のたびに変わり、並べるとポリシーの上限に当たる。
+  - **確かめること:** ポリシーが JWT の条件で評価されることを、C5 で確かめる。
 - **VPC オリジンの前提:** CloudFront の文書は、オリジンの EC2 をプライベートサブネットに置く前提で書かれている（S13）。パブリックサブネットの EC2 でも使えることは、C1 で確かめた。VPC にはインターネットゲートウェイが要る（S13）。
 
 ### 4-6. 推論は Bedrock だけを Gateway の後ろに置き、Bedrock の中でフォールバックする
@@ -255,7 +268,7 @@ rootless の制約は次のとおり（S33）。
 - **自前の部品:** トークンプロキシを作って運用する。止まるとサインインし直しになる（4-11）。取り直しは C6 で、失効は C37 で確かめる。
 - **開発者として呼べる:** `dev` ユーザーのプロセスは、トークンプロキシを呼べる（4-11）。
 - **ほかのセッションも失効する:** 失効は利用者のすべてのトークンに及び、Consent portal などでもサインインし直しになる。
-- **アクセストークンは残る:** Gateway は失効を問い合わせないので、期限（デフォルトで 60 分）まで受け付けられる（4-1、S46）。漏れたアクセストークンは、ほかの開発者の VM からも使える（4-5、C38）。
+- **アクセストークンは残る:** Gateway は失効を問い合わせないので、期限（デフォルトで 60 分）まで受け付けられる（4-1、S46）。漏れたアクセストークンは、VM の外からも使える（4-5、C38）。
 - **ローテーション:** 段階 1 では有効にしない。有効にすると、古いリフレッシュトークンは最大 60 秒で使えなくなり、トークンプロキシが持ち替えないと 2 回目の取り直しで失敗する（S45）。
 
 | 案 | トークンを読めるもの | トークンの更新 | 採否 |
@@ -285,7 +298,9 @@ rootless の制約は次のとおり（S33）。
 | AI の操作の統制 | 結果の重さで 3 段に分ける | すべてを人が承認する。検知だけにする | 承認は数が増えると中身を見なくなる（S38、S39）。検知では外に出た秘密を取り戻せない | 任せる段の安全を、記録と境目のレビューに頼る |
 | 段階 1 の層 | 外側の層だけ | VM の中で AI を絞るサンドボックス（Strands Box など）も入れる | どの層が何を止めているかが分からなくなる。Box は preview で、仕様が変わりうる（S29） | 外への通信を限れない |
 | 宛先の制御 | 持たず、防げないと明示する | セキュリティグループの IP の範囲や DNS Firewall で限る | 役割に合わない。IP の範囲は広く変わりやすい。DNS Firewall は IP の直接指定を止めない | 持ち出しを止められない |
-| 外への経路 | VM ごとの Elastic IP | インターフェイス型の VPC エンドポイント、NAT ゲートウェイ | 時間で課金される。GitHub のためにインターネットへの経路はいずれ要る | VM がパブリック IP を持つ |
+| 外への経路 | VM に自動で割り当てる公開 IP | インターフェイス型の VPC エンドポイント、NAT ゲートウェイ、VM ごとの Elastic IP | 前の 2 つは時間で課金される。GitHub のためにインターネットへの経路はいずれ要る。Elastic IP は、VM が止まっている間も課金され、動的な起動に合わない | VM がパブリック IP を持つ |
+| Gateway の入口の制限 | 本来はインターフェイス型の VPC エンドポイント。段階 1 はトークンの発行元と scope | VM の IP の一覧、中継を Gateway 宛ての出口にする | IP の一覧は、VM が増えるとポリシーの上限に当たり、動的な起動に合わない。中継を出口にすると、中継が推論とツールの単一障害点にもなる | 段階 1 では、盗まれたトークンを VM の外から使える |
+| トークンの構造 | scope は宛先だけ。何を許すかは Cedar に書く | 権限ごとに scope を作る（`xxx/read` など）。承認者のロールを Gateway に作る | 前者は組み合わせが増え、OBO の交換でトークンが膨らむ（S53、S55）。後者は承認者の AI も承認できる | 利用者ごとの例外は Cedar の条件に書く |
 | GitHub の操作 | git と MCP の両方 | MCP だけ | clone も手元の履歴の操作もできない | push 先を固定できない |
 | 3LO の同意 | Consent portal | 自前のコールバック（Lambda の関数 URL） | session binding は、誤るとほかの利用者に権限が渡るので、作り込みと運用の負担が重い。ポータルは追加の料金がかからない（S44） | アプリクライアント、credential provider、実行ロールが増える。Gateway 1 つにポータルは 1 つ |
 | 秘密の置き場所 | Gateway と Identity | VM から Secrets Manager を参照する | VM の中のコードから読める | Gateway が全員の秘密を持つ標的になる |
@@ -305,7 +320,7 @@ rootless の制約は次のとおり（S33）。
 - **セキュリティ:** Gateway と Identity は全員の秘密と権限を持つので、変更権限を管理者に限り、設定変更を CloudTrail で監視する。
 - **可観測性:** 利用者ごとの記録は、Gateway のログと Policy の判定ログで取る。Gateway を通らない通信は、VPC Flow Logs と DNS Firewall のログに、宛先の IP と名前だけが残る。利用者とリポジトリは分からない。記録は、許可リストの調整者と監査担当が見る（[統制の原則](../../docs/principles.md) の 2 章）。
 - **運用:** Cedar ポリシーの変更は、反映まで最大 15 分かかる（S34）。特定の利用者を緊急に止めたいときは、その利用者のレート制限を 0 にする方が速い。レート制限の変更は 30 秒以内に反映される（S4）。
-- **費用:** 時間で課金されるものは、EC2、Elastic IP、EBS である。全員に共通の固定費は、中継（t4g.nano と EBS）と Cloud Map で、月約 5.5 ドルである（推定。単価は Pricing API で取得）。CloudFront、Gateway、Lambda、Cognito、Bedrock、DNS Firewall は使った分だけ課金される。Consent portal を含む Identity は、Gateway を通して使う限り追加の料金がかからない（S44）。固定費を理由に採らなかった選択肢は、[統制の原則](../../docs/principles.md) の 5 章に残す。
+- **費用:** 時間で課金されるものは、EC2、VM の公開 IPv4、EBS である。全員に共通の固定費は、中継（t4g.nano と EBS）と Cloud Map で、月約 5.5 ドルである（推定。単価は Pricing API で取得）。CloudFront、Gateway、Lambda、Cognito、Bedrock、DNS Firewall は使った分だけ課金される。Consent portal を含む Identity は、Gateway を通して使う限り追加の料金がかからない（S44）。固定費を理由に採らなかった選択肢は、[統制の原則](../../docs/principles.md) の 5 章に残す。
 
 ## 9. リスクと対策
 6 章の「防げないこと」は重ねて書かない。
@@ -313,6 +328,7 @@ rootless の制約は次のとおり（S33）。
 | リスク | 影響 | 対策 |
 |---|---|---|
 | 中継が止まる | 全員が IDE を開けなくなる。VM と作業は残る | 中継は設定を持たず、作り直せば戻る。本番では 2 台にするか、ALB に替える（[統制の原則](../../docs/principles.md) の 5 章） |
+| 盗まれた Gateway 用のトークンを VM の外から使われる | 期限（60 分）まで、その開発者として推論とツールを使える | トークンは別ユーザーのトークンプロキシだけが持ち、AI から読めない（4-11、C3）。本番では、期限を短くするか、インターフェイス型の VPC エンドポイントを入れる（4-5） |
 | AI がワークスペースを壊す（ファイルの削除、誤った変更） | 作業が失われる | 任せる段の操作として、git と EFS のバックアップで戻す |
 | モデル提供者へのコードの送信 | 推論の入力として、Bedrock にコードが渡る | 推論用 Gateway の Cedar で、使えるモデルを限る |
 | PoC ではクリップボードを止められない | 手元のブラウザにコードを写せる | PoC の参加者と扱うコードを限る。本番の前に画面転送の方式を選ぶ |
@@ -334,7 +350,7 @@ rootless の制約は次のとおり（S33）。
 東京リージョン（ap-northeast-1）での提供状況と、inference target を作れたことは、[事前確認の記録](../../archive/docs/poc-results.md) にある。
 
 ## 12. 出典
-取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16、S47〜S52 が 2026-12-17。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
+取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16 である。S47〜S52 は 2026-12-17、S53〜S59 は 2026-12-18 に取得した。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
 
 - S1: [Route agent egress through a gateway（Amazon EKS ユーザーガイド）](https://docs.aws.amazon.com/eks/latest/userguide/agents-gateway.html)
 - S2: [Inference targets（AgentCore 開発者ガイド）](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-targets-inference.html)
@@ -379,6 +395,13 @@ rootless の制約は次のとおり（S33）。
 - S50: [Use custom URLs by adding alternate domain names（CloudFront 開発者ガイド）](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/CNAMEs.html)
 - S51: [Configuring networking for Lambda Web Functions（Lambda 開発者ガイド）](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html)
 - S52: [Quotas for configuring and running a WebSocket in API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html)
+- S53: [Scope Best Practices（Curity）](https://curity.io/resources/learn/scope-best-practices)
+- S54: [RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://rfc-editor.org/rfc/rfc9068.html)
+- S55: [Exchanging tokens for downstream services（Cognito 開発者ガイド）](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-token-exchange.html)
+- S56: [Policy conditions（AgentCore 開発者ガイド）](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-conditions.html)
+- S57: [Pre token generation Lambda trigger（Cognito 開発者ガイド）](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-lambda-pre-token-generation.html)
+- S58: [Use IAM condition keys with Amazon Bedrock AgentCore Gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-gateway-condition-keys.html)
+- S59: [Secure multi-tenant AI agents with Amazon Bedrock AgentCore resource-based policies（AWS ブログ）](https://aws.amazon.com/blogs/security/secure-multi-tenant-ai-agents-with-amazon-bedrock-agentcore-resource-based-policies/) <!-- check-docs: 残す 出典の題名は原文のまま -->
 
 ## 付録 A. アイディアとの対応
 最初のアイディアと、その後の指示の扱いを示す。

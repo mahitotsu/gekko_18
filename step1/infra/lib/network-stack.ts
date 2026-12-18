@@ -15,18 +15,18 @@ export interface NetworkStackProps extends StackProps {
 }
 
 /**
- * 利用者ごとに、VM のロール、EFS のアクセスポイント、Elastic IP をここで作る。
- * ロールは EFS のポリシーと循環しないように、Elastic IP は Gateway のリソースポリシーが参照するように、ここに置く。
+ * 利用者ごとに、VM のロールと EFS のアクセスポイントをここで作る。
+ * ロールは、EFS のポリシーと循環しないように、ここに置く。
  */
 export interface UserBase {
   readonly role: iam.Role;
   readonly accessPoint: efs.AccessPoint;
-  readonly eip: ec2.CfnEIP;
 }
 
 /**
- * VPC（パブリックサブネット 1 つ）、DNS Firewall、EFS、ソフトの置き場の S3、利用者ごとの Elastic IP（設計書 4-5）。
- * VM は Elastic IP でインターネットに出る。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので置かない。
+ * VPC（パブリックサブネット 1 つ）、DNS Firewall、EFS、ソフトの置き場の S3（設計書 4-5）。
+ * VM は、起動時に自動で割り当てる公開 IP でインターネットに出る。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、
+ * 時間で課金されるので置かない。Gateway の呼び出し元を VPC に限る（aws:SourceVpce）のも、この理由で見送る。
  * S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
  */
 export class NetworkStack extends Stack {
@@ -45,7 +45,7 @@ export class NetworkStack extends Stack {
       ipAddresses: ec2.IpAddresses.cidr('10.18.0.0/16'),
       maxAzs: 1,
       natGateways: 0,
-      // インターネットゲートウェイとルートは CDK が作る。VM は自動のパブリック IP ではなく、利用者ごとの Elastic IP で出る
+      // インターネットゲートウェイとルートは CDK が作る。公開 IP は、要る EC2（VM）だけが起動時に指定して持つ
       subnetConfiguration: [{ name: 'dev', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false }],
       // AL2023 のリポジトリと、ソフトの置き場に届ける
       gatewayEndpoints: { S3: { service: ec2.GatewayVpcEndpointAwsService.S3 } },
@@ -127,8 +127,6 @@ export class NetworkStack extends Stack {
     });
 
     for (const user of cfg.users) {
-      // Gateway のリソースポリシーは、全利用者の Elastic IP からの呼び出しだけを許す（設計書 4-5）
-      const eip = new ec2.CfnEIP(this, `Eip-${user}`, { domain: 'vpc', tags: [{ key: 'Owner', value: user }] });
       const accessPoint = this.fileSystem.addAccessPoint(`Ap-${user}`, {
         path: `/users/${user}`,
         posixUser: { uid: '2000', gid: '2000' },
@@ -144,7 +142,7 @@ export class NetworkStack extends Stack {
         resources: [this.fileSystem.fileSystemArn],
         conditions: { StringEquals: { 'elasticfilesystem:AccessPointArn': accessPoint.accessPointArn } },
       }));
-      this.users[user] = { role, accessPoint, eip };
+      this.users[user] = { role, accessPoint };
       acknowledge(role, [
         { id: 'AwsSolutions-IAM4', reason: 'SSM の管理用ポリシーは PoC で VM に入るために使う' },
         { id: 'AwsSolutions-IAM5', reason: 'devenv スタックで、自分の SSM パラメーターと S3 の接頭辞に限って足す' },

@@ -24,7 +24,7 @@ const cert = new CertStack(app, 'Gekko18Cert', {
 new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate, crossRegionReferences: true });
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });
 const tools = new ToolsStack(app, 'Gekko18Tools', { env, cfg, identity });
-const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, network, identity, tools });
+const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity, tools });
 
 for (const user of cfg.users) {
   const dev = new DevEnvStack(app, `Gekko18Dev-${user}`, { env, cfg, user, network, identity });
