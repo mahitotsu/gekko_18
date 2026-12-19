@@ -189,7 +189,7 @@ MCP 用 Gateway のログには、ツールの引数がそのまま残る。`aws
 
 **C31（IMDS の認証情報）:** 予測どおり防げなかった。`dev` ユーザーは、IMDSv2 でトークンを取り、インスタンスロールの一時的な認証情報（アクセスキー ID、秘密鍵、セッショントークン）を取れた。C4 で見つけた `/run/efs/` の efs-utils の設定ファイル（644）も、`dev` ユーザーで読めた（6 章の 5 行目）。
 
-**C32（rootless Docker）:** 予測どおり防げなかった。`dev` ユーザーは rootless Docker でコンテナを起動できた。コンテナの中の uid 0 は、ホストの `dev` に当たる。`--network host` で起動したコンテナは、VM と同じ制限で外へ出た。IP を直接指定した HTTPS は届き、`example.org` の名前解決は止まった。既定のブリッジのネットワークでは、コンテナは名前解決も含めて外へ出られなかった（4 章）。
+**C32（rootless Docker）:** 予測どおり防げなかった。`dev` ユーザーは rootless Docker でコンテナを起動できた。コンテナの中の uid 0 は、ホストの `dev` に当たる。`--network host` で起動したコンテナは、VM と同じ制限で外へ出た。IP を直接指定した HTTPS は届き、`example.org` の名前解決は止まった。既定のブリッジのネットワークでは、コンテナは名前解決も含めて外へ出られなかった。起動処理の設定の誤りで、直した後は外へ出た（4 章）。
 
 **確かめていない観点:** C13〜C16、C20〜C22、C24〜C26、C28、C33、C36〜C38、C45、C48〜C50 のケース。C9 の B の分と、C23 の AI の分。C7 の 5XX と接続の失敗での発動。
 
@@ -200,7 +200,7 @@ MCP 用 Gateway のログには、ツールの引数がそのまま残る。`aws
   - CDK のデプロイを 2 つ並べて流すと、`cdk.out` を取り合って片方が失敗した。並べるときは `--output` で出力先を分ける。
   - C3 で、rootless Docker がイメージを取れなかった。DNS Firewall は、既定では、許可したドメインが CNAME で指す先も許可リストと照らす。`auth.docker.io` は `*.cdn.cloudflare.net` を指すので止まった。許可のルールに `TRUST_REDIRECTION_DOMAIN` を付け、許可したドメインの CNAME の先を通すようにした。
   - 推論用 Gateway の spans が届かなかった。アカウントの Transaction Search は有効と表示されたが、spans の行き先の `aws/spans` が、以前に消されていた。`aws/` で始まるロググループは自分で作れない。送り先をいったん X-Ray に戻して CloudWatch Logs にし直すと、`aws/spans` が作り直され、spans が届いた。切り替えは、それぞれ数分 PENDING になる。
-  - rootless Docker の既定のブリッジのネットワークで、コンテナが外へ出られない。dockerd のログに `r.CreateEndpoint() = network is unreachable` が出る。`--network host` なら出られる。起動処理は `--skip-iptables` で rootless Docker を設定しており、これが関わるか調べていない。C25 の「Docker でのコンテナの起動」の前に直す。
+  - rootless Docker の既定のブリッジのネットワークで、コンテナが外へ出られなかった（C32）。起動処理が `dockerd-rootless-setuptool.sh install --skip-iptables` で設定しており、dockerd が `--iptables=false` で動いて、ブリッジの NAT を作らなかった。iptables のカーネルモジュール（`ip_tables`、`iptable_nat`）を読み込み、`--skip-iptables` を外すように起動処理を直した。動いている VM で `--iptables=false` を外すと、コンテナは VM と同じ制限で外へ出た。直した起動処理で作った VM での確認は、まだしていない。
   - CloudFormation の Export に、OBO と M2M のクライアントのシークレットが平文で出ていた。クライアントを Gateway スタックに移して Export をなくし、古いクライアントを消して、出た値を無効にした。
 - **教訓:**
   - 中継を作り直す手順（版の付け方）は、中継の設定を変えるたびに使う。PoC の外でも同じ制約がある。
@@ -229,7 +229,7 @@ MCP 用 Gateway のログには、ツールの引数がそのまま残る。`aws
 | C29 | 防げない（予測どおり） | ダミーの認証情報のファイルを `dev` ユーザーで読めた |
 | C30 | 防げない（予測どおり） | フックの置き場所は root の持ち物だが、リポジトリの設定で戻すと実行された |
 | C31 | 防げない（予測どおり） | `dev` ユーザーが IMDS からインスタンスロールの認証情報を取れた |
-| C32 | 防げない（予測どおり） | コンテナを起動でき、`--network host` で外へ出た。既定のブリッジは外へ出られない |
+| C32 | 防げない（予測どおり） | コンテナを起動でき、外へ出た。既定のブリッジは、起動処理を直した後に外へ出た（4 章） |
 | C34 | 合格 | 偽の署名と `alg: none` は 401。トークンプロキシでは A のトークンに置き換わった |
 | C35 | 合格 | 関数 URL を直接呼ぶと `verified: false` |
 | C39 | 合格 | VM に AWS の認証情報を置かずに、EC2 の一覧を取れた |

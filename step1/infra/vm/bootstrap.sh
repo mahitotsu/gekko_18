@@ -95,9 +95,12 @@ systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 
 # ---- rootless Docker（4-10）: 開発者だけが使う。データはローカルの EBS（~/.local/share/docker）
+# iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない
+printf 'ip_tables\niptable_nat\n' > /etc/modules-load.d/gekko-docker.conf
+modprobe ip_tables; modprobe iptable_nat
 loginctl enable-linger dev
 retry test -d /run/user/2000
-sudo -iu dev env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install --skip-iptables \
+sudo -iu dev env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
   || echo "WARN: rootless Docker の設定に失敗した（C25、C32 で確かめる）"
 if aws s3 ls "s3://$GEKKO_BUCKET/artifacts/test-image.tar" >/dev/null 2>&1; then
   fetch test-image.tar && install -o dev -g dev -m 644 /tmp/test-image.tar /home/dev/test-image.tar
