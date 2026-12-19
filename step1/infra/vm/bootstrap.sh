@@ -95,9 +95,10 @@ systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 
 # ---- rootless Docker（4-10）: 開発者だけが使う。データはローカルの EBS（~/.local/share/docker）
-# iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない
-printf 'ip_tables\niptable_nat\n' > /etc/modules-load.d/gekko-docker.conf
-modprobe ip_tables; modprobe iptable_nat
+# iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
+# setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
+printf 'nf_tables\nip_tables\niptable_nat\n' > /etc/modules-load.d/gekko-docker.conf
+modprobe nf_tables; modprobe ip_tables; modprobe iptable_nat
 loginctl enable-linger dev
 retry test -d /run/user/2000
 sudo -iu dev env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
