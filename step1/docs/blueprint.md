@@ -31,7 +31,7 @@ AI は信頼しない。開発者本人は信頼する。AI は開発者と同�
 |---|---|
 | 止める | 上流の認証情報と Gateway 用トークンを読ませない。許可外のモデルとツールを止める。ほかの開発者の VM と EFS に届かせない |
 | 任せる | コードを書く、実行する、Docker を使う、git で clone と push をする、パッケージを取る |
-| 記録して機械が見る | Gateway のログ、Policy の判定ログ、DNS Firewall のログ、VPC Flow Logs |
+| 記録して機械が見る | Gateway のログと spans、Policy の判定ログ、DNS Firewall のログ、VPC Flow Logs |
 
 - **人のレビューの境目:** 変更の取り込み（デフォルトブランチの保護と人の merge）、書き込みのツールの許可（Cedar の変更）、上限の変更。本番のリソースには、インスタンスロールにも Gateway の実行ロールにも権限がないので届かない（4-3、4-8）。
 - **調整できるもの:** MCP のツールの許可（Cedar）、レート制限、Claude Code が操作の前に求める承認。宛先は、見る層がないので調整できない（6 章）。
@@ -319,7 +319,7 @@ rootless の制約は次のとおり（S33）。
 
 ## 8. セキュリティ、可観測性、運用、費用
 - **セキュリティ:** Gateway と Identity は全員の秘密と権限を持つので、変更権限を管理者に限り、設定変更を CloudTrail で監視する。
-- **可観測性:** 利用者ごとの記録は、Gateway のログと Policy の判定ログで取る。Gateway を通らない通信は、VPC Flow Logs と DNS Firewall のログに、宛先の IP と名前だけが残る。利用者とリポジトリは分からない。記録は、許可リストの調整者と監査担当が見る（[統制の原則](../../docs/principles.md) の 2 章）。
+- **可観測性:** 利用者ごとの記録は、Gateway のログと Policy の判定ログで取る。推論の要求の利用者と応答のコードは、Gateway のログには残らない。レート制限の拒否も含めて、Gateway の spans（CloudWatch Transaction Search）にだけ残る（C11）。Gateway を通らない通信は、VPC Flow Logs と DNS Firewall のログに、宛先の IP と名前だけが残る。利用者とリポジトリは分からない。記録は、許可リストの調整者と監査担当が見る（[統制の原則](../../docs/principles.md) の 2 章）。
 - **運用:** Cedar ポリシーの変更は、反映まで最大 15 分かかる（S34）。特定の利用者を緊急に止めたいときは、その利用者のレート制限を 0 にする方が速い。レート制限の変更は 30 秒以内に反映される（S4）。
 - **費用:** 時間で課金されるものは、EC2、VM の公開 IPv4、EBS である。全員に共通の固定費は、中継（t4g.nano と EBS）と Cloud Map で、月約 5.5 ドルである（推定。単価は Pricing API で取得）。CloudFront、Gateway、Lambda、Cognito、Bedrock、DNS Firewall は使った分だけ課金される。Consent portal を含む Identity は、Gateway を通して使う限り追加の料金がかからない（S44）。固定費を理由に採らなかった選択肢は、[統制の原則](../../docs/principles.md) の 5 章に残す。
 

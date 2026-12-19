@@ -145,6 +145,17 @@ export class GatewayStack extends Stack {
       new logs.CfnDelivery(this, `${name}LogDelivery`, {
         deliverySourceName: source.ref, deliveryDestinationArn: dest.attrArn,
       }).addResourceDependency(source);
+      // spans（aws/spans）。推論の要求の利用者（sub）と応答のコードは、ログでなく spans にだけ残る（C11）。
+      // アカウントで CloudWatch Transaction Search が有効であることが前提
+      const traceSource = new logs.CfnDeliverySource(this, `${name}TraceSource`, {
+        name: `${cfg.prefix}-${name.toLowerCase()}-traces`, logType: 'TRACES', resourceArn: gw.attrGatewayArn,
+      });
+      const traceDest = new logs.CfnDeliveryDestination(this, `${name}TraceDest`, {
+        name: `${cfg.prefix}-${name.toLowerCase()}-traces`, deliveryDestinationType: 'XRAY',
+      });
+      new logs.CfnDelivery(this, `${name}TraceDelivery`, {
+        deliverySourceName: traceSource.ref, deliveryDestinationArn: traceDest.attrArn,
+      }).addResourceDependency(traceSource);
     };
 
     // ---------------- 推論用 Gateway ----------------
