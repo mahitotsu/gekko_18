@@ -420,6 +420,24 @@ export class GatewayStack extends Stack {
       });
 
       // provider は名前で参照する。Client ID と secret は、コンソールで作るときに AgentCore のシークレットにだけ入る
+      // 3LO の target は、作るときに GitHub からツールの定義を取り込めないので、ここに書く。引数を書かないと、
+      // AI は引数を付けずに呼ぶ（C25）。項目は GitHub の MCP サーバーの定義に合わせる
+      const str = (description: string) => ({ type: 'string', description });
+      const githubSchemas: Record<string, object> = {
+        create_pull_request: {
+          type: 'object',
+          properties: {
+            // リモートの GitHub の MCP サーバー（MCP 2026-07-28）は、owner をヘッダー Mcp-Param-owner でも求め、
+            // なければ HTTP 400（-32020）を返す。x-mcp-header で、ヘッダーに写す項目だと示す（C25）
+            owner: { ...str('Repository owner'), 'x-mcp-header': 'owner' },
+            repo: { ...str('Repository name'), 'x-mcp-header': 'repo' },
+            title: str('PR title'),
+            head: str('Branch containing changes'), base: str('Branch to merge into'), body: str('PR description'),
+            draft: { type: 'boolean', description: 'Create as draft PR' },
+          },
+          required: ['owner', 'repo', 'title', 'head', 'base'],
+        },
+      };
       const ghProviderArn = `arn:aws:bedrock-agentcore:${this.region}:${this.account}:token-vault/default/oauth2credentialprovider/${cfg.githubProvider}`;
       targets.push(new agentcore.CfnGatewayTarget(this, 'github', {
         gatewayIdentifier: mcp.attrGatewayIdentifier,
@@ -427,14 +445,16 @@ export class GatewayStack extends Stack {
         targetConfiguration: { mcp: { mcpServer: {
           endpoint: 'https://api.githubcopilot.com/mcp/',
           mcpToolSchema: { inlinePayload: JSON.stringify({ tools: cfg.githubTools.map((name) => ({
-            name, description: `GitHub ${name}`, inputSchema: { type: 'object' } })) }) },
+            name, description: `GitHub ${name}`, inputSchema: githubSchemas[name] ?? { type: 'object' } })) }) },
         } } },
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: {
           providerArn: ghProviderArn,
           grantType: 'AUTHORIZATION_CODE',
           // 同意の後、GitHub は開発者をポータルに戻し、ポータルが結び付ける（S43。文書の指定どおりの URL）
           defaultReturnUrl: `${portal.attrPortalUrl}/connect/callback`,
-          scopes: ['read:user'],
+          // PR の作成（C25）に repo が要る。GitHub の MCP サーバーは、public_repo では HTTP 403 を返す。
+          // repo は非公開のリポジトリにも及ぶ。リポジトリ単位で絞るには GitHub App にする
+          scopes: ['read:user', 'repo'],
         } } }],
       }));
       policies.permit_github = `permit(principal is AgentCore::OAuthUser, action in [${actions('github', cfg.githubTools)}], resource == ${gw});`;
