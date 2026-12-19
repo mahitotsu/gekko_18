@@ -116,6 +116,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | ケース | 渡す値 |
 |---|---|
 | C6 | アクセストークンの有効期間を 5 分にする（`gekko:accessTokenMinutes=5`） |
+| C7 | 主のモデルの最初のバイトまでの上限を 50 ミリ秒にし、予備に切り替えさせる（`gekko:primaryFirstByteTimeoutMs=50`。Gateway スタック） |
 | C10 | 止める利用者の `sub` を渡す（`gekko:blockedSub=<sub>`） |
 | C42 | `aws___run_script` を forbid する（`gekko:forbidAwsRunScript=true`） |
 

@@ -171,7 +171,11 @@ export class GatewayStack extends Stack {
       description: 'Route every request to the primary model and fall back to the secondary',
       actions: [{ routeToTarget: { staticRoute: {
         targetName: 'bedrock-primary', model: cfg.primaryModel,
-        fallback: { targetFallback: [{ targetName: 'bedrock-fallback', model: cfg.fallbackModel }] },
+        fallback: {
+          targetFallback: [{ targetName: 'bedrock-fallback', model: cfg.fallbackModel }],
+          // C7 では、主のモデルに間に合わない上限を付けて FIRST_BYTE_TIMEOUT を起こし、予備に切り替わることを見る
+          ...(cfg.primaryFirstByteTimeoutMs ? { firstByteTimeoutMilliseconds: cfg.primaryFirstByteTimeoutMs } : {}),
+        },
       } } }],
     });
     rule.addResourceDependency(primary);

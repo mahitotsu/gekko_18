@@ -16,6 +16,8 @@ export interface PocConfig {
   readonly oboAudience: string;
   /** C10 用。この sub の推論を 0 件に絞る。空なら絞らない。 */
   readonly blockedSub: string;
+  /** C7 用。主のモデルの最初のバイトまでの上限（ミリ秒、50 以上）。0 なら上限を設けない。 */
+  readonly primaryFirstByteTimeoutMs: number;
   /** GitHub の OAuth アプリの Secrets Manager の名前。空なら 3LO を作らない。 */
   readonly githubSecretName: string;
   readonly githubTools: string[];
@@ -62,6 +64,7 @@ function read(app: App): PocConfig {
     oboActorToken: get('oboActorToken', 'M2M'),
     oboAudience: get('oboAudience', 'whoami'),
     blockedSub: get('blockedSub'),
+    primaryFirstByteTimeoutMs: Number(get('primaryFirstByteTimeoutMs', '0')),
     githubSecretName: get('githubSecretName'),
     githubTools: list(get('githubTools', 'get_me')),
     awsMcpService: get('awsMcpService', 'aws-mcp'),
