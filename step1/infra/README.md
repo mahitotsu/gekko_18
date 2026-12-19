@@ -124,6 +124,10 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は文書で確かめておらず、既定は `aws-mcp` にした。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直し、使った名前を記録に書く（検証計画の制約）。
 - **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作る。AgentCore Identity のコンソールの Outbound Auth で、GitHub の OAuth client（credential provider）を作る。Client ID と Client secret は、そこで入れる。表示される callback URL を、OAuth アプリのコールバック URL に登録する。provider の名前を `gekko:githubProvider` に入れてデプロイすると、GitHub のターゲットと Consent portal ができる。CDK は provider を作らないので、Client secret はテンプレートにもデプロイにも出てこない。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
+  - 組織がサードパーティのアクセスを制限しているか確かめる。制限しているときは、組織の Settings → Third-party Access → OAuth app policy で、OAuth アプリを承認する。承認がないと、組織のリポジトリへの操作は 403 になる。
+  - PR の作成には、スコープ `repo` が要る（`gateway-stack.ts` で指定済み）。`repo` は非公開のリポジトリにも及ぶ。
+  - 使う GitHub のツールは `gekko:githubTools` で選ぶ。ツールを足すときは、`gateway-stack.ts` の `githubSchemas` に引数を書く。
+  - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
