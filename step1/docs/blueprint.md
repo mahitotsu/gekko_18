@@ -341,7 +341,7 @@ rootless の制約は次のとおり（S33）。
 新規の構築なので、既存の環境からの切り替えはない。次の順で段階的に広げる。
 
 1. **PoC（数人）:** CloudFront と中継、EC2、EFS、Cognito、Gateway 2 つ、Identity を作る。拒否されることを確かめるため、Cedar は初めから `ENFORCE` モードで動かす。確かめることと合格の基準は [段階 1 の検証計画](poc-plan.md) に書く。
-2. **試行（1 チーム）:** レート制限の値を、PoC の使い方から決める。クリップボードを止める方式を選んで加える。
+2. **試行（1 チーム）:** レート制限の値を、PoC の使い方から決める。クリップボードを止める方式を選んで加える。開発者ごとの利用は、CloudWatch の Coding Agent Insights で見る（S60、C48〜C50 の結果で決める）。その値は AI が偽れるので、監査には Gateway のログと spans を使う。
 3. **展開:** 起動の Lambda と上限時間での終了を入れて（4-3）、開発者ごとの CDK のスタックをなくす。AMI の更新を定期にする。
 
 ## 11. 未決事項
@@ -351,7 +351,7 @@ rootless の制約は次のとおり（S33）。
 東京リージョン（ap-northeast-1）での提供状況と、inference target を作れたことは、[事前確認の記録](../../archive/docs/poc-results.md) にある。
 
 ## 12. 出典
-取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16 である。S47〜S52 は 2026-12-17、S53〜S59 は 2026-12-18 に取得した。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
+取得日は、S1〜S34 が 2026-12-15、S38、S39、S41〜S46 が 2026-12-16 である。S47〜S52 は 2026-12-17、S53〜S59 は 2026-12-18、S60 と S61 は 2026-12-19 に取得した。本文の記号（S1 など）は、次の一覧に対応する。番号は前の版から引き継いだので、欠番がある。
 
 - S1: [Route agent egress through a gateway（Amazon EKS ユーザーガイド）](https://docs.aws.amazon.com/eks/latest/userguide/agents-gateway.html)
 - S2: [Inference targets（AgentCore 開発者ガイド）](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-targets-inference.html)
@@ -403,6 +403,8 @@ rootless の制約は次のとおり（S33）。
 - S57: [Pre token generation Lambda trigger（Cognito 開発者ガイド）](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-lambda-pre-token-generation.html)
 - S58: [Use IAM condition keys with Amazon Bedrock AgentCore Gateway](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-gateway-condition-keys.html)
 - S59: [Secure multi-tenant AI agents with Amazon Bedrock AgentCore resource-based policies（AWS ブログ）](https://aws.amazon.com/blogs/security/secure-multi-tenant-ai-agents-with-amazon-bedrock-agentcore-resource-based-policies/) <!-- check-docs: 残す 出典の題名は原文のまま -->
+- S60: [Monitor AI coding agents with Amazon CloudWatch Coding Agent Insights](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/coding-agents-insights.html)、[Set up Claude Code OpenTelemetry metrics for Amazon CloudWatch](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/coding-agents-claude-code.html) <!-- check-docs: 残す 出典の題名は原文のまま -->
+- S61: [Receive OTLP data（CloudWatch agent）](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-OpenTelemetry-config-applications.html)、[Getting started（CloudWatch の OpenTelemetry）](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTLPGettingStarted.html)
 
 ## 付録 A. アイディアとの対応
 最初のアイディアと、その後の指示の扱いを示す。
