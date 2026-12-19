@@ -9,7 +9,7 @@
     "gekko:oboActorToken": "M2M",
     "gekko:oboAudience": "whoami",
     "gekko:blockedSub": "",
-    "gekko:githubSecretName": "",
+    "gekko:githubProvider": "gekko18-github",
     "gekko:githubTools": "get_me",
     "gekko:awsMcpService": "aws-mcp",
     "gekko:awsMcpRegion": "ap-northeast-1",

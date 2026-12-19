@@ -18,8 +18,12 @@ export interface PocConfig {
   readonly blockedSub: string;
   /** C7 用。主のモデルの最初のバイトまでの上限（ミリ秒、50 以上）。0 なら上限を設けない。 */
   readonly primaryFirstByteTimeoutMs: number;
-  /** GitHub の OAuth アプリの Secrets Manager の名前。空なら 3LO を作らない。 */
-  readonly githubSecretName: string;
+  /**
+   * GitHub の credential provider の名前。管理者が AgentCore Identity のコンソールで作る。空なら 3LO を作らない。
+   * CDK は provider を作らない。作ると、Client secret をテンプレートの動的参照で渡すことになり、デプロイのたびに
+   * 自分で置いたシークレットを読む
+   */
+  readonly githubProvider: string;
   readonly githubTools: string[];
   /** AWS MCP Server に SigV4 で署名するときのサービス名（文書で確かめていない。C39 で確かめる）。 */
   readonly awsMcpService: string;
@@ -65,7 +69,7 @@ function read(app: App): PocConfig {
     oboAudience: get('oboAudience', 'whoami'),
     blockedSub: get('blockedSub'),
     primaryFirstByteTimeoutMs: Number(get('primaryFirstByteTimeoutMs', '0')),
-    githubSecretName: get('githubSecretName'),
+    githubProvider: get('githubProvider'),
     githubTools: list(get('githubTools', 'get_me')),
     awsMcpService: get('awsMcpService', 'aws-mcp'),
     awsMcpRegion: get('awsMcpRegion', 'ap-northeast-1'),

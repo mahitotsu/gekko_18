@@ -3,7 +3,6 @@ import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { acknowledge } from './nag.js';
@@ -124,12 +123,8 @@ export class GatewayStack extends Stack {
               StringNotEquals: { 'bedrock-agentcore:InboundJwtClaim/iss': issuer },
               Bool: { 'aws:ViaAWSService': 'false' },
             } },
-            // scope の主張がないトークンも拒否する（開発者ガイドの RCP の例と同じ形）
-            { Sid: 'DenyWithoutGatewayScope', Effect: 'Deny', ...base, Condition: {
-              Null: { 'bedrock-agentcore:InboundJwtClaim/iss': 'false' },
-              'ForAllValues:StringNotEquals': { 'bedrock-agentcore:InboundJwtClaim/scope': identity.gatewayScope },
-              Bool: { 'aws:ViaAWSService': 'false' },
-            } },
+            // scope がないトークンを拒否する Deny は置かない。Consent portal は、サインインのときに scope に gateway/invoke を
+            // 持たない形でこのポリシーに照らされ、その Deny で拒否される（C36）。scope は Authorizer と上の Allow で確かめる
           ],
         }),
       });
@@ -271,6 +266,8 @@ export class GatewayStack extends Stack {
       authorizerType: 'CUSTOM_JWT',
       authorizerConfiguration: authorizer,
       exceptionLevel: 'DEBUG',
+      // 3LO の同意の URL は、URL elicitation（MCP 2025-11-25 から）で返る。既定は 2025-03-26 だけで、同意を始められない（C36）
+      protocolConfiguration: { mcp: { supportedVersions: ['2025-03-26', '2025-06-18', '2025-11-25'] } },
       policyEngineConfiguration: { arn: engine.attrPolicyEngineArn, mode: 'ENFORCE' },
       interceptorConfigurations: [{
         interceptor: { lambda: { arn: tools.interceptor.functionArn } },
@@ -340,8 +337,8 @@ export class GatewayStack extends Stack {
       policies.forbid_aws_run_script = `forbid(principal, action in [${actions('aws', ['aws___run_script'])}], resource == ${gw});`;
     }
 
-    // ---------------- 3LO（GitHub）と Consent portal: Secrets Manager に OAuth アプリの値があるときだけ ----------------
-    if (cfg.githubSecretName) {
+    // ---------------- 3LO（GitHub）と Consent portal: 管理者が GitHub の credential provider を作ったときだけ ----------------
+    if (cfg.githubProvider) {
       // ポータルの IdP は Cognito。ポータル用のアプリクライアント（シークレットつき、openid）を credential provider に登録する（設計書 4-9、S43）
       const portalClient = new cognito.UserPoolClient(this, 'PortalClient', {
         userPool: identity.userPool,
@@ -350,7 +347,8 @@ export class GatewayStack extends Stack {
         authFlows: {},
         oAuth: {
           flows: { authorizationCodeGrant: true },
-          scopes: [cognito.OAuthScope.OPENID],
+          // ポータルは IdP のアクセストークンを Gateway の Authorizer に照らして確かめるので、gateway/invoke も要る（C36）
+          scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.custom(identity.gatewayScope)],
           // ポータルの URL は作るまで分からない。下の PortalCallback が <portalUrl>/callback に置き換える
           callbackUrls: ['https://localhost/consent-portal-placeholder'],
         },
@@ -393,7 +391,7 @@ export class GatewayStack extends Stack {
         name: `${cfg.prefix}-consent`,
         description: 'Developers grant GitHub access to their AI here (3LO)',
         executionRoleArn: portalRole.roleArn,
-        idpConfig: { credentialProviderArn: portalIdp.attrCredentialProviderArn, scopes: ['openid'] },
+        idpConfig: { credentialProviderArn: portalIdp.attrCredentialProviderArn, scopes: ['openid', identity.gatewayScope] },
         sources: [{ identifier: mcp.attrGatewayIdentifier, type: 'agentcore-gateway' }],
       });
       portal.node.addDependency(portalRole);
@@ -401,7 +399,7 @@ export class GatewayStack extends Stack {
       // ポータルの callback を、ポータル用クライアントに登録する。UpdateUserPoolClient は渡さなかった項目を既定に戻すので、
       // 上の PortalClient と同じ値をすべて渡す。PortalClient を CloudFormation で変えると callback が placeholder に戻るので、
       // そのときはこのリソースも作り直す（id を変える）
-      new cr.AwsCustomResource(this, 'PortalCallback', {
+      new cr.AwsCustomResource(this, 'PortalCallback2', {
         onUpdate: {
           service: 'CognitoIdentityServiceProvider',
           action: 'updateUserPoolClient',
@@ -411,7 +409,7 @@ export class GatewayStack extends Stack {
             ClientName: 'consent-portal',
             AllowedOAuthFlowsUserPoolClient: true,
             AllowedOAuthFlows: ['code'],
-            AllowedOAuthScopes: ['openid'],
+            AllowedOAuthScopes: ['openid', identity.gatewayScope],
             SupportedIdentityProviders: ['COGNITO'],
             CallbackURLs: [`${portal.attrPortalUrl}/callback`],
           },
@@ -421,15 +419,8 @@ export class GatewayStack extends Stack {
         installLatestAwsSdk: false,
       });
 
-      const gh = secretsmanager.Secret.fromSecretNameV2(this, 'GithubApp', cfg.githubSecretName);
-      const ghProvider = new agentcore.CfnOAuth2CredentialProvider(this, 'Github', {
-        name: `${cfg.prefix}-github`,
-        credentialProviderVendor: 'GithubOauth2',
-        oauth2ProviderConfigInput: { githubOauth2ProviderConfig: {
-          clientId: gh.secretValueFromJson('client_id').unsafeUnwrap(),
-          clientSecret: gh.secretValueFromJson('client_secret').unsafeUnwrap(),
-        } },
-      });
+      // provider は名前で参照する。Client ID と secret は、コンソールで作るときに AgentCore のシークレットにだけ入る
+      const ghProviderArn = `arn:aws:bedrock-agentcore:${this.region}:${this.account}:token-vault/default/oauth2credentialprovider/${cfg.githubProvider}`;
       targets.push(new agentcore.CfnGatewayTarget(this, 'github', {
         gatewayIdentifier: mcp.attrGatewayIdentifier,
         name: 'github',
@@ -439,7 +430,7 @@ export class GatewayStack extends Stack {
             name, description: `GitHub ${name}`, inputSchema: { type: 'object' } })) }) },
         } } },
         credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: {
-          providerArn: ghProvider.attrCredentialProviderArn,
+          providerArn: ghProviderArn,
           grantType: 'AUTHORIZATION_CODE',
           // 同意の後、GitHub は開発者をポータルに戻し、ポータルが結び付ける（S43。文書の指定どおりの URL）
           defaultReturnUrl: `${portal.attrPortalUrl}/connect/callback`,
@@ -447,7 +438,6 @@ export class GatewayStack extends Stack {
         } } }],
       }));
       policies.permit_github = `permit(principal is AgentCore::OAuthUser, action in [${actions('github', cfg.githubTools)}], resource == ${gw});`;
-      new CfnOutput(this, 'GithubCallbackUrl', { value: ghProvider.attrCallbackUrl, description: 'GitHub の OAuth アプリに登録する callback URL' });
       new CfnOutput(this, 'ConsentPortalUrl', { value: portal.attrPortalUrl, description: '開発者が GitHub に前もって同意するページ（C14）' });
       acknowledge(portalRole, [
         { id: 'AwsSolutions-IAM5', reason: 'Consent portal の実行ロールは、文書の指定どおり Identity の API とトークン保管庫を * や接頭辞で許す' },
