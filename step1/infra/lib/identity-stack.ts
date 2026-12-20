@@ -93,7 +93,7 @@ export class IdentityStack extends Stack {
     new CfnOutput(this, 'CognitoDomain', { value: this.domainUrl });
 
     acknowledge(this, [
-      { id: 'AwsSolutions-COG1', reason: 'PoC の利用者はスクリプトで作り、パスワードは Secrets Manager に置く' },
+      { id: 'AwsSolutions-COG1', reason: 'PoC の利用者はスクリプトで作り、パスワードは検証の担当者が入力する' },
       { id: 'AwsSolutions-COG2', reason: 'PoC では MFA を付けない（トークンの発行を確かめる段階）。本番の前に戻す' },
       { id: 'AwsSolutions-COG8', reason: 'Plus プランは PoC では使わない。トークン交換は Essentials で足りる' },
       { id: 'AwsSolutions-COG3', reason: 'Threat Protection は Plus プランが要る。PoC では使わない' },

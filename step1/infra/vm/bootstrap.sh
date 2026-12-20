@@ -7,7 +7,7 @@ VM=/opt/gekko/vm
 export AWS_DEFAULT_REGION=$GEKKO_REGION
 
 retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
-# 設定のパラメーターは同じスタックの CloudFront（約 15 分）の後にでき、所有者の sub は利用者を作るまでできない。VM はその前に起動するので、長く待つ
+# 設定のパラメーターは VM と並行して作られ、所有者の sub は利用者を作るまでできない。VM はその前に起動しうるので、長く待つ
 wait_long() { for i in $(seq 1 270); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
