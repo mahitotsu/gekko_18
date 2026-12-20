@@ -12,10 +12,11 @@
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
 | step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
-| step2 | 外への出口の制限と、git の認証情報の切り離し。あわせて、起動の待ちを短くする | 未着手。要件は [コンセプトと要件](docs/concept.md) にある | [検討材料](step2/docs/options.md) |
+| step2 | すぐ使い始められる入口。VM の動的な起動、起動の待ちの短縮、claude.ai から使う MCP apps | 計画を書いた。未着手 | [検証計画](step2/docs/poc-plan.md) |
+| step3 | 外への出口の制限と、git の認証情報の切り離し | 未着手。要件は [コンセプトと要件](docs/concept.md) にある | [検討材料](step3/docs/options.md) |
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。
 - `step1/`、`step2/`…: 段階ごとの文書（`docs/`）と CDK（`infra/`）。次の段階は、前の段階を写してから足す。
-- `entry-poc/`: claude.ai を開発環境の入口にする、段階とは独立した小さな PoC。[結果と手順](entry-poc/README.md)。
+- `entry-poc/`: claude.ai を開発環境の入口にする、小さな PoC。段階 2 で取り込む。[結果と手順](entry-poc/README.md)。
 - `archive/`: Strands Box と インターフェイス型の VPC エンドポイント を前提にした初版の設計、検証計画、事前確認の記録、CDK。履歴として残していて、今の文書からは参照しない。
