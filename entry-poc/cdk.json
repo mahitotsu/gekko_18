@@ -1,0 +1,1 @@
+{ "app": "node infra/app.ts", "context": { "cli-telemetry": false } }

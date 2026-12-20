@@ -1,0 +1,30 @@
+{
+  "name": "gekko18-entry-poc",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "bundle": "node scripts/bundle.ts",
+    "test": "npm run bundle && node --test 'tests/*.test.ts'",
+    "synth": "npm run bundle && cdk synth --quiet",
+    "deploy": "npm run bundle && cdk deploy Gekko18Entry"
+  },
+  "dependencies": {
+    "@aws-sdk/client-lambda": "3.1194.0",
+    "@hono/node-server": "2.1.13",
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "aws-jwt-verify": "^5.1.0",
+    "hono": "5.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "aws-cdk": "2.1151.0",
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.8.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}
