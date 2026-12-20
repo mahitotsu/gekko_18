@@ -3,6 +3,7 @@ import { CfnOutput, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as efs from 'aws-cdk-lib/aws-efs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as r53r from 'aws-cdk-lib/aws-route53resolver';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
@@ -49,6 +50,20 @@ export class NetworkStack extends Stack {
       subnetConfiguration: [{ name: 'dev', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false }],
       // AL2023 のリポジトリと、ソフトの置き場に届ける
       gatewayEndpoints: { S3: { service: ec2.GatewayVpcEndpointAwsService.S3 } },
+    });
+
+    // --- 通信の記録（C33）。Gateway を通らない通信は、宛先の IP（Flow Logs）と名前（DNS のクエリログ）だけが残る（設計書 6 章）
+    const logGroup = (id: string) => new logs.LogGroup(this, id, { retention: logs.RetentionDays.ONE_WEEK, removalPolicy: RemovalPolicy.DESTROY });
+    this.vpc.addFlowLog('FlowLog', {
+      destination: ec2.FlowLogDestination.toCloudWatchLogs(logGroup('FlowLogs')),
+      trafficType: ec2.FlowLogTrafficType.ALL,
+      maxAggregationInterval: ec2.FlowLogMaxAggregationInterval.ONE_MINUTE,
+    });
+    const dnsLog = new r53r.CfnResolverQueryLoggingConfig(this, 'DnsLog', {
+      name: `${cfg.prefix}-dns`, destinationArn: logGroup('DnsLogs').logGroupArn,
+    });
+    new r53r.CfnResolverQueryLoggingConfigAssociation(this, 'DnsLogAssoc', {
+      resolverQueryLogConfigId: dnsLog.attrId, resourceId: this.vpc.vpcId,
     });
 
     // --- DNS Firewall: 許可したドメインだけを引ける。DNS クエリに載せる持ち出しを塞ぐ。IP の直接指定は止めない（設計書 6 章）
@@ -153,7 +168,6 @@ export class NetworkStack extends Stack {
 
     acknowledge(this, [
       { id: 'AwsSolutions-EC23', reason: 'EFS の受信は VPC の CIDR からだけで、0.0.0.0/0 ではない（CIDR がトークンのため検査できない）' },
-      { id: 'AwsSolutions-VPC7', reason: 'PoC では VPC のフローログを取らない' },
       { id: 'AwsSolutions-S1', reason: 'ソフトの置き場はアクセスログを取らない（PoC）' },
       { id: 'AwsSolutions-IAM4', reason: 'CDK が作る補助の Lambda（BucketDeployment、自動削除）の管理用ポリシー' },
       { id: 'AwsSolutions-IAM5', reason: 'CDK が作る補助の Lambda（BucketDeployment）の権限' },

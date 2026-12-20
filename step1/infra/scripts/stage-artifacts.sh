@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 
 CODE_SERVER_VERSION=4.150.0
 DOCKER_VERSION=29.10.2
+CWAGENT_VERSION=1.300075.0b2061   # OTLP の受信には 1.300070.0 以上が要る
+CWAGENT_KEY=937616F3450B7D806CBD9725D58167303B789C72   # AWS の文書にある公開鍵の指紋
 CLAUDE_CODE_VERSION=2.1.351   # CLI と VS Code の拡張機能で同じ版にそろえる
 
 OUT=$PWD/.staging
@@ -24,6 +26,16 @@ echo "Docker $DOCKER_VERSION（静的バイナリと rootless の追加分）"
 curl -fsSL -o "$OUT/docker.tgz" "https://download.docker.com/linux/static/stable/x86_64/docker-$DOCKER_VERSION.tgz"
 curl -fsSL -o "$OUT/docker-rootless-extras.tgz" \
   "https://download.docker.com/linux/static/stable/x86_64/docker-rootless-extras-$DOCKER_VERSION.tgz"
+
+echo "CloudWatch agent $CWAGENT_VERSION（署名を確かめる）"
+CWA=https://amazoncloudwatch-agent.s3.amazonaws.com
+curl -fsSL -o "$OUT/cloudwatch-agent.rpm" "$CWA/amazon_linux/amd64/$CWAGENT_VERSION/amazon-cloudwatch-agent.rpm"
+curl -fsSL -o "$W/cwagent.sig" "$CWA/amazon_linux/amd64/$CWAGENT_VERSION/amazon-cloudwatch-agent.rpm.sig"
+curl -fsSL -o "$W/cwagent.gpg" "$CWA/assets/amazon-cloudwatch-agent.gpg"
+mkdir -m 700 "$W/gnupg"
+gpg --homedir "$W/gnupg" -q --import "$W/cwagent.gpg"
+gpg --homedir "$W/gnupg" --status-fd 1 --verify "$W/cwagent.sig" "$OUT/cloudwatch-agent.rpm" 2>/dev/null \
+  | grep -q "VALIDSIG $CWAGENT_KEY" || { echo "CloudWatch agent の署名が合わない"; exit 1; }
 
 echo "Claude Code $CLAUDE_CODE_VERSION"
 npm install -g --prefix "$W/claude" --no-fund --no-audit "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" >/dev/null

@@ -133,7 +133,8 @@ export class DevEnvStack extends Stack {
       }),
     });
 
-    // VM のロールに足す権限は、起動時に読む自分の設定、ソフトの置き場の読み取りだけ（Bedrock も AWS の操作も付けない。設計書 4-3）
+    // VM のロールに足す権限は、起動時に読む自分の設定、ソフトの置き場の読み取り、
+    // メトリクスの書き込みだけ（Bedrock も AWS の操作も付けない。設計書 4-3）
     const p = new iam.Policy(this, 'VmReads', {
       statements: [
         new iam.PolicyStatement({
@@ -148,6 +149,8 @@ export class DevEnvStack extends Stack {
           actions: ['s3:GetObject', 's3:ListBucket'],
           resources: [network.artifactBucket.bucketArn, network.artifactBucket.arnForObjects('*')],
         }),
+        // CloudWatch agent が Claude Code のメトリクスを送る（C48）。AI も IMDS から使えるので、ログとトレースの書き込みは付けない
+        new iam.PolicyStatement({ actions: ['cloudwatch:PutMetricData'], resources: ['*'] }),
       ],
     });
     p.attachToRole(base.role);
@@ -160,7 +163,7 @@ export class DevEnvStack extends Stack {
       { id: 'AwsSolutions-L1', reason: 'CDK が作る補助の Lambda のランタイム' },
       { id: 'AwsSolutions-EC28', reason: 'PoC の VM は詳細モニタリングを使わない' },
       { id: 'AwsSolutions-EC29', reason: 'PoC の VM は終了保護を付けない（使い終わったら消す）' },
-      { id: 'AwsSolutions-IAM5', reason: 'ソフトの置き場の中身と、Gateway の URL のパラメーターを読む' },
+      { id: 'AwsSolutions-IAM5', reason: 'ソフトの置き場の中身と、Gateway の URL のパラメーターを読む。PutMetricData はリソースで絞れない' },
       { id: 'AwsSolutions-SMG4', reason: 'Cognito のクライアントの秘密は Cognito 側でしか変えられない' },
     ]);
   }

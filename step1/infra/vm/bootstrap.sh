@@ -64,7 +64,17 @@ install -o dev -g dev -m 644 $VM/code-server/machine-settings.json /home/dev/.lo
 
 # ---- 管理者の持ち物（C23）: Claude Code の接続先、Git フックの置き場所
 install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code
-install -m 644 $VM/claude/managed-settings.json $VM/claude/managed-mcp.json /etc/claude-code/
+install -m 644 $VM/claude/managed-mcp.json /etc/claude-code/
+# 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
+python3 - "$GEKKO_USER" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
+import json, sys
+user, path = sys.argv[1:]
+s = json.load(open(path))
+s["env"]["OTEL_RESOURCE_ATTRIBUTES"] = (
+    f"user.id={user},user.email={user}@example.com,team.id=gekko18,department=poc,environment=poc")
+print(json.dumps(s, indent=2))
+PY
+chmod 644 /etc/claude-code/managed-settings.json
 git config --system core.hooksPath /etc/gekko/git-hooks
 
 # ---- トークンプロキシ（4-11、5 章）: 設定は root:tokenproxy 640。web クライアントは公開クライアント（PKCE）で、秘密はない。トークンはファイルに置かない
@@ -94,6 +104,15 @@ chmod 644 /etc/gekko/code-server.env
 systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 
+# ---- CloudWatch agent: Claude Code の OTel のメトリクスを 127.0.0.1:4318 で受け、インスタンスロールで署名して送る（C48）
+# 可視化だけに使うので、失敗しても起動処理は続ける
+if fetch cloudwatch-agent.rpm && { rpm -q amazon-cloudwatch-agent >/dev/null 2>&1 || dnf install -y /tmp/cloudwatch-agent.rpm; }; then
+  /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:$VM/cloudwatch-agent.json \
+    || echo "WARN: CloudWatch agent を起動できなかった（C48）"
+else
+  echo "WARN: CloudWatch agent を入れられなかった（C48）"
+fi
+
 # ---- rootless Docker（4-10）: 開発者だけが使う。データはローカルの EBS（~/.local/share/docker）
 # iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
 # setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
@@ -107,5 +126,5 @@ if aws s3 ls "s3://$GEKKO_BUCKET/artifacts/test-image.tar" >/dev/null 2>&1; then
   fetch test-image.tar && install -o dev -g dev -m 644 /tmp/test-image.tar /home/dev/test-image.tar
 fi
 
-rm -f /tmp/*.tar.gz /tmp/*.tgz /tmp/*.tar
+rm -f /tmp/*.tar.gz /tmp/*.tgz /tmp/*.tar /tmp/*.rpm
 echo "gekko bootstrap done"
