@@ -15,6 +15,7 @@ import collections
 import datetime
 import ipaddress
 import json
+import re
 import subprocess
 import sys
 import time
@@ -69,6 +70,36 @@ def hhmm(sec: float) -> str:
     return datetime.datetime.fromtimestamp(sec).astimezone().strftime("%m-%d %H:%M")
 
 
+def vm_owners(start: int, end: int) -> dict[str, str]:
+    """期間に動いていた VM の private IP から、開発者を引く。
+
+    VM を終了するとタグを引けなくなるので、登録の Lambda（Front）のログを使う（C54）。IP は別の VM に使い回されるので、
+    期間に重なる登録だけを見る。期間の中で複数の開発者が同じ IP を使ったときは、全員を並べる。
+    """
+    fn = next(r["PhysicalResourceId"] for r in aws("cloudformation", "list-stack-resources", "--stack-name", "Gekko18Front")["StackResourceSummaries"]
+              if r["ResourceType"] == "AWS::Lambda::Function" and r["LogicalResourceId"].startswith("Register"))
+    events = aws("logs", "filter-log-events", "--log-group-name", f"/aws/lambda/{fn}", "--filter-pattern", "registered")["events"]
+    up, spans = {}, []
+    for e in sorted(events, key=lambda e: e["timestamp"]):
+        t, msg = e["timestamp"] // 1000, e["message"]
+        if m := re.match(r"registered (i-\w+) \(([\d.]+)\) as (\S+)", msg):
+            up[m[1]] = (m[2], m[3], t)
+        elif (m := re.match(r"deregistered (?:stale )?(i-\w+) from", msg)) and m[1] in up:
+            spans.append((*up.pop(m[1]), t))
+    spans += [(*v, None) for v in up.values()]
+    found = collections.defaultdict(set)
+    for ip, owner, since, until in spans:
+        if since < end + DNS_AFTER and (until is None or until + DNS_AFTER > start):
+            found[ip].add(owner)
+    owners = {ip: "か".join(sorted(v)) for ip, v in found.items()}
+    for r in aws("ec2", "describe-instances")["Reservations"]:  # 中継など、登録の Lambda が扱わないもの
+        for i in r["Instances"]:
+            tags = {t["Key"]: t["Value"] for t in i.get("Tags", [])}
+            for n in i.get("NetworkInterfaces", []):
+                owners.setdefault(n["PrivateIpAddress"], tags.get("Owner") or tags.get("Name", ""))
+    return owners
+
+
 def main() -> None:
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
@@ -108,17 +139,12 @@ def main() -> None:
         t = datetime.datetime.fromisoformat(m["query_timestamp"].replace("Z", "+00:00")).timestamp()
         if m.get("firewall_rule_action") == "BLOCK" and start <= t < end:
             blocked[(m["srcaddr"], m["query_name"])] += 1
-    owners = {}
-    for r in aws("ec2", "describe-instances")["Reservations"]:
-        for i in r["Instances"]:
-            tags = {t["Key"]: t["Value"] for t in i.get("Tags", [])}
-            for n in i.get("NetworkInterfaces", []):
-                owners[n["PrivateIpAddress"]] = tags.get("Owner") or tags.get("Name", "")
+    owners = vm_owners(start, end)
     print("\n## DNS Firewall が止めた名前（既知の名前のほかは人に回す）")
     for (src, name), n in sorted(blocked.items()):
         hit = name not in KNOWN_BLOCKED
         escalated += hit
-        print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, 'VM は終了済み')}  {name}  {n} 回")
+        print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {name}  {n} 回")
     direct = collections.Counter()
     for row in query(log_group("Gekko18Network", "FlowLogs"), start, end,
                      "filter isIpv4InSubnet(srcAddr, '10.18.0.0/16') and not isIpv4InSubnet(dstAddr, '10.18.0.0/16') "
@@ -129,7 +155,7 @@ def main() -> None:
     print("\n## 名前を引いていない宛先（人に回す）")
     for (src, dst, port, action), b in sorted(direct.items()):
         escalated += 1
-        print(f"人に回す  {src} {owners.get(src, 'VM は終了済み')}  {dst}:{port}  {action}  {b} バイト")
+        print(f"人に回す  {src} {owners.get(src, '不明')}  {dst}:{port}  {action}  {b} バイト")
     print(f"\n人に回す件数: {escalated}")
 
 

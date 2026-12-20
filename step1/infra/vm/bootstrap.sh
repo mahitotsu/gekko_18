@@ -32,6 +32,9 @@ dnf install -y nginx amazon-efs-utils nodejs22 git iptables-nft shadow-utils fus
   dnf install -y nginx amazon-efs-utils nodejs22 git iptables-nft shadow-utils
 ln -sf /usr/bin/node-22 /usr/local/bin/node 2>/dev/null || true
 
+# AI がテストを VM で動かせるように、言語の道具を入れる（C25、C55）
+dnf install -y python3-pip
+
 # ---- OS ユーザー（4-11）: dev は sudo なし、tokenproxy はログインなし
 getent group dev >/dev/null || groupadd -g 2000 dev
 id dev >/dev/null 2>&1 || useradd -u 2000 -g 2000 -m -s /bin/bash dev
@@ -44,6 +47,9 @@ install -d -o dev -g dev -m 750 /home/dev/work
 grep -q ' /home/dev/work ' /etc/fstab || \
   echo "$(c efs_id):/ /home/dev/work efs _netdev,tls,iam,accesspoint=$(c efs_ap_id) 0 0" >> /etc/fstab
 retry mount /home/dev/work
+
+# ---- SSH は使わない（開発者は code-server、管理者は SSM で入る）。接続はセキュリティグループも受けないが、sshd も止める（C55）
+systemctl mask --now sshd.service sshd.socket 2>/dev/null || systemctl mask --now sshd.service
 
 # ---- ソフト
 fetch() { retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/$1" "/tmp/$1"; }

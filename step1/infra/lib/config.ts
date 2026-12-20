@@ -25,6 +25,8 @@ export interface PocConfig {
    */
   readonly githubProvider: string;
   readonly githubTools: string[];
+  /** GitHub へ書き込むツールを許すリポジトリ（owner/repo）。Cedar が引数と照らす（C52）。 */
+  readonly githubRepos: string[];
   /** AWS MCP Server に SigV4 で署名するときのサービス名（文書で確かめていない。C39 で確かめる）。 */
   readonly awsMcpService: string;
   /** AWS MCP Server のエンドポイントのリージョン。 */
@@ -71,6 +73,7 @@ function read(app: App): PocConfig {
     primaryFirstByteTimeoutMs: Number(get('primaryFirstByteTimeoutMs', '0')),
     githubProvider: get('githubProvider'),
     githubTools: list(get('githubTools', 'get_me')),
+    githubRepos: list(get('githubRepos')),
     awsMcpService: get('awsMcpService', 'aws-mcp'),
     awsMcpRegion: get('awsMcpRegion', 'ap-northeast-1'),
     forbidAwsRunScript: get('forbidAwsRunScript', 'false') === 'true',

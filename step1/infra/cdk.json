@@ -11,6 +11,7 @@
     "gekko:blockedSub": "",
     "gekko:githubProvider": "gekko18-github",
     "gekko:githubTools": "get_me,create_pull_request",
+    "gekko:githubRepos": "gekko-18-org/sample-app",
     "gekko:awsMcpService": "aws-mcp",
     "gekko:awsMcpRegion": "ap-northeast-1",
     "gekko:forbidAwsRunScript": "false",

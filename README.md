@@ -6,13 +6,13 @@
 - **進め方:** 統制の層を段階ごとに足し、各段階で「守れること」と「防げないこと」を確かめる。防げないことの一覧のうち、求める環境に要るものを選び、次の段階で層を足す。
 - **何を実現するか:** [docs/concept.md](docs/concept.md) に、求める環境の要件と、実現しないことを書く。次の段階で何を作るかを選ぶときに読む。
 - **どう統制するか:** [docs/principles.md](docs/principles.md) に、AI の操作を「止める」「任せる」「記録する」に分ける原則を書く。設計で個々の操作の扱いを決めるときに読む。
-- **今の段階:** 段階 1（EC2 → AgentCore Gateway → AgentCore Identity）の設計、検証計画、CDK を作り、PoC の 50 ケースを測り終えた。結果は [段階 1 の PoC の結果](step1/docs/poc-results.md) にある。
+- **今の段階:** 段階 1（EC2 → AgentCore Gateway → AgentCore Identity）の設計、検証計画、CDK を作り、PoC の 54 ケースを測り終えた。結果は [段階 1 の PoC の結果](step1/docs/poc-results.md) にある。
 
 ## 段階
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
 | step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
-| step2 | 外への出口の制限と、git の認証情報の切り離し。あわせて、起動の待ちを短くする | 未着手。層は [コンセプトと要件](docs/concept.md) の 5 章の候補から選ぶ | ― |
+| step2 | 外への出口の制限と、git の認証情報の切り離し。あわせて、起動の待ちを短くする | 未着手。要件は [コンセプトと要件](docs/concept.md) にある | [検討材料](step2/docs/options.md) |
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。

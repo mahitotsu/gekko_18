@@ -85,8 +85,6 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 - GitHub の credential provider: `gekko18-github`。消すと、Client secret も消える。GitHub の OAuth アプリも、使わないなら GitHub で消す。
 - Lambda のロググループ: CDK の補助の Lambda などが自動で作る `/aws/lambda/Gekko18*`。保存期間がないので、消すまで残る。
 
-EFS の自動バックアップの復旧ポイントは、AWS Backup の `aws/efs/automatic-backup-vault` に残り、35 日で自動で消える。
-
 ```sh
 npx cdk destroy Gekko18Dev-dev-a Gekko18Dev-dev-b
 NS=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name Gekko18Front \
@@ -138,8 +136,9 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作る。AgentCore Identity のコンソールの Outbound Auth で、GitHub の OAuth client（credential provider）を作る。Client ID と Client secret は、そこで入れる。表示される callback URL を、OAuth アプリのコールバック URL に登録する。provider の名前を `gekko:githubProvider` に入れてデプロイすると、GitHub のターゲットと Consent portal ができる。CDK は provider を作らないので、Client secret はテンプレートにもデプロイにも出てこない。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
   - 組織がサードパーティのアクセスを制限しているか確かめる。制限しているときは、組織の Settings → Third-party Access → OAuth app policy で、OAuth アプリを承認する。承認がないと、組織のリポジトリへの操作は 403 になる。
   - PR の作成には、スコープ `repo` が要る（`gateway-stack.ts` で指定済み）。`repo` は非公開のリポジトリにも及ぶ。
+  - 書き込むツールを許すリポジトリは、`gekko:githubRepos` に `owner/repo` で並べる。大文字と小文字も区別する（C52）。空なら、書き込むツールは使えない。
   - 使う GitHub のツールは `gekko:githubTools` で選ぶ。ツールを足すときは、`gateway-stack.ts` の `githubSchemas` に引数を書く。
-  - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
+  - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ。Administration は与えない）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
 - **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
 - **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
 

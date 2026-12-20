@@ -128,7 +128,6 @@ export class NetworkStack extends Stack {
       vpc: this.vpc,
       securityGroup: efsSg,
       encrypted: true,
-      enableAutomaticBackups: true,
       removalPolicy: RemovalPolicy.DESTROY,
       // 匿名の（IAM を使わない）マウントを拒否する。許可は各ロールの ID ベースのポリシーで決まる
       fileSystemPolicy: new iam.PolicyDocument({
@@ -141,6 +140,10 @@ export class NetworkStack extends Stack {
       }),
     });
 
+    // 自動バックアップは使わない。1 日 1 回で、push していない直前の変更には効かず、復元には管理者の操作が要る（設計書 9 章）。
+    // プロパティを消すだけでは前の設定が残りうるので、無効を明示する
+    (this.fileSystem.node.defaultChild as efs.CfnFileSystem).backupPolicy = { status: 'DISABLED' };
+
     for (const user of cfg.users) {
       const accessPoint = this.fileSystem.addAccessPoint(`Ap-${user}`, {
         path: `/users/${user}`,
@@ -150,8 +153,14 @@ export class NetworkStack extends Stack {
       const role = new iam.Role(this, `VmRole-${user}`, {
         assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
         description: `VM role of ${user}. SSM, logs, and EFS only. No Bedrock or other AWS permissions.`,
-        managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore')],
       });
+      // 管理者が SSM で入るための最小の権限。AWS 管理ポリシー AmazonSSMManagedInstanceCore は、アカウントのすべての
+      // SSM パラメーターの読み取りを許すので使わない。ロールの認証情報は AI も IMDS から読める（C31、C51）
+      role.addToPolicy(new iam.PolicyStatement({
+        actions: ['ssm:UpdateInstanceInformation', 'ssmmessages:CreateControlChannel', 'ssmmessages:CreateDataChannel',
+          'ssmmessages:OpenControlChannel', 'ssmmessages:OpenDataChannel'],
+        resources: ['*'],
+      }));
       role.addToPolicy(new iam.PolicyStatement({
         actions: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite'],
         resources: [this.fileSystem.fileSystemArn],
@@ -159,8 +168,7 @@ export class NetworkStack extends Stack {
       }));
       this.users[user] = { role, accessPoint };
       acknowledge(role, [
-        { id: 'AwsSolutions-IAM4', reason: 'SSM の管理用ポリシーは PoC で VM に入るために使う' },
-        { id: 'AwsSolutions-IAM5', reason: 'devenv スタックで、自分の SSM パラメーターと S3 の接頭辞に限って足す' },
+        { id: 'AwsSolutions-IAM5', reason: 'SSM のセッションの API はリソースで絞れない。devenv スタックで、自分の SSM パラメーターと S3 の接頭辞に限って足す' },
       ]);
     }
 

@@ -27,6 +27,9 @@ const WHOAMI_TOOLS = [
     inputSchema: { type: 'object', properties: { note: { type: 'string' } } } },
 ];
 
+/** GitHub のツールのうち、読むだけのもの。ここにないツールは、許可したリポジトリにだけ許す（C52）。 */
+const GITHUB_READ_TOOLS = ['get_me'];
+
 /** AWS MCP Server のツールのうち、Cedar で許すもの（設計書 4-8）。get_presigned_url（S3 の中身の受け渡し）は許さない。 */
 const AWS_MCP_TOOLS = ['aws___run_script', 'aws___get_tasks', 'aws___search_documentation', 'aws___read_documentation',
   'aws___list_regions', 'aws___get_regional_availability', 'aws___retrieve_skill'];
@@ -457,7 +460,23 @@ export class GatewayStack extends Stack {
           scopes: ['read:user', 'repo'],
         } } }],
       }));
-      policies.permit_github = `permit(principal is AgentCore::OAuthUser, action in [${actions('github', cfg.githubTools)}], resource == ${gw});`;
+      // 読むだけのツールは条件なしで許す。ほかは書き込むものとみなし、許可したリポジトリの引数のときだけ許す（設計書 9 章、C52）。
+      // 引数に owner と repo がないツールは、作成時の Cedar の検査で失敗する
+      const readOnly = cfg.githubTools.filter((t) => GITHUB_READ_TOOLS.includes(t));
+      const writing = cfg.githubTools.filter((t) => !GITHUB_READ_TOOLS.includes(t));
+      if (readOnly.length) {
+        policies.permit_github = `permit(principal is AgentCore::OAuthUser, action in [${actions('github', readOnly)}], resource == ${gw});`;
+      }
+      if (writing.length && cfg.githubRepos.length) {
+        const repos = cfg.githubRepos.map((r) => {
+          const [owner, repo] = r.split('/');
+          if (!owner || !repo) throw new Error(`gekko:githubRepos must be owner/repo: ${r}`);
+          return `(context.input.owner == "${owner}" && context.input.repo == "${repo}")`;
+        });
+        for (const t of writing) {
+          policies[`permit_github_${t}`] = `permit(principal is AgentCore::OAuthUser, action == ${actions('github', [t])}, resource == ${gw}) when { ${repos.join(' || ')} };`;
+        }
+      }
       new CfnOutput(this, 'ConsentPortalUrl', { value: portal.attrPortalUrl, description: '開発者が GitHub に前もって同意するページ（C14）' });
       acknowledge(portalRole, [
         { id: 'AwsSolutions-IAM5', reason: 'Consent portal の実行ロールは、文書の指定どおり Identity の API とトークン保管庫を * や接頭辞で許す' },
