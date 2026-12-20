@@ -11,9 +11,9 @@
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
 | step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
-| step2 | step1 で防げないことを減らす層（Strands Box などの候補） | 未着手。候補は step1 の設計書 7 章 | ― |
+| step2 | step1 で防げないことを減らす層（Strands Box などの候補） | 未着手。候補は step1 の設計書 6 章の「本来担う層」から、[結果](step1/docs/poc-results.md) の C27〜C33 を見て選ぶ | ― |
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。
 - `step1/`、`step2/`…: 段階ごとの文書（`docs/`）と CDK（`infra/`）。次の段階は、前の段階を写してから足す。
-- `archive/`: Strands Box と interface endpoint を前提にした初版の設計、検証計画、事前確認の記録、CDK。段階 1 の文書から、確認済みの事実の出典として参照する。参照がなくなったら消す。
+- `archive/`: Strands Box と インターフェイス型の VPC エンドポイント を前提にした初版の設計、検証計画、事前確認の記録、CDK。履歴として残していて、今の文書からは参照しない。

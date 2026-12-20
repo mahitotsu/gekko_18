@@ -1,7 +1,7 @@
 {
   "kind": "communication",
   "title": "開発者のサブドメインから VM に届くまでの名前解決（コラボレーション図）",
-  "desc": "名前解決は 2 段ある。ブラウザは公開 DNS のワイルドカードのレコードで、全員に共通の CloudFront を引く。中継は Host の利用者名で、VPC の中の Cloud Map から VM の private IP を引く。Cloud Map には、VM の管理が起動した VM を登録しておく。VM の private IP は公開 DNS に出ない。",
+  "desc": "名前解決は 2 段ある。ブラウザは公開 DNS のワイルドカードのレコードで、全員に共通の CloudFront を引く。中継は Host の利用者名で、VPC の中の Cloud Map から VM の プライベート IP を引く。Cloud Map には、VM の管理が起動した VM を登録しておく。VM の プライベート IP は公開 DNS に出ない。",
   "objects": [
     {
       "id": "br",
@@ -47,7 +47,7 @@
       "col": 3,
       "lines": [
         "A の VM",
-        "private IP"
+        "プライベート IP"
       ]
     },
     {
@@ -104,7 +104,7 @@
     {
       "from": "cm",
       "to": "relay",
-      "label": "private IP（TTL 10 秒）"
+      "label": "プライベート IP（TTL 10 秒）"
     },
     {
       "from": "relay",

@@ -3,7 +3,7 @@
   "title": "段階 1 の EC2 の中（OS のユーザーで分ける）",
   "desc": "nginx は、サインインと callback（/_auth/）をトークンプロキシに転送し、セッションをトークンプロキシに確かめさせる。開発者は code-server のターミナルで Claude Code を起動する。Claude Code は dev ユーザーで動き、開発者と同じファイルとコマンドを使える。Gateway へのリクエストは、127.0.0.1 で待つトークンプロキシに送る。トークンプロキシは dev と別の OS ユーザー（tokenproxy）で動き、Gateway へのリクエストにトークンを付ける。トークンプロキシはサインインの受け口も兼ね、Cognito でトークンを得て取り直し、メモリーにだけ持つ。Cognito から VM へつなぐ通信はなく、トークンは要求への応答で返り、callback はブラウザが CloudFront を経て届ける。AI は開発者が読めるファイルを読める。git とパッケージの取得は、Gateway を通らずに HTTPS で外へ出る。",
   "nodes": [
-    { "id": "cf", "row": 0, "col": 1, "lines": ["CloudFront", "VPC オリジン"] },
+    { "id": "cf", "row": 0, "col": 1, "lines": ["CloudFront と中継", "中継が VPC オリジン"] },
     { "id": "ide", "row": 1, "col": 1, "lines": ["nginx と code-server", "code-server は dev で動く"], "colSpan": 2 },
     { "id": "ai", "row": 2, "col": 1, "lines": ["Claude Code", "dev ユーザーで動く"], "cls": "k1" },
     { "id": "docker", "row": 3, "col": 1, "lines": ["rootless Docker", "dev ユーザーで動く"] },
@@ -13,7 +13,7 @@
     { "id": "gw", "row": 4, "col": 2, "lines": ["AgentCore Gateway", "推論用と MCP 用"], "cls": "k2" }
   ],
   "groups": [
-    { "label": "開発者ごとの EC2", "nodes": ["ide", "ai", "docker", "tproxy"] }
+    { "label": "VM（EC2）", "nodes": ["ide", "ai", "docker", "tproxy"] }
   ],
   "edges": [
     { "from": "cf", "to": "ide", "label": "届ける" },

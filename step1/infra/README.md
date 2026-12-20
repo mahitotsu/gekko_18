@@ -6,10 +6,10 @@
 - **作るもの:** 7 種類のスタックで、VPC、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM を作る（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。VM は、利用者を作るときに記録した `sub` を待つ（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
 - **費用:** 時間で課金される資源は、1 時間あたり約 0.05 ドル（推定）。使わない日はスタックを消す（[4. 費用](#4-時間で課金されるのは-vm中継vm-の公開-ipebs-だけ)）。
-- **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にした（[5. 設計書から外した点](#5-設計書から外した点)）。
+- **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にし、VM の起動を CDK で行う（[5. 設計書から外した点](#5-設計書から外した点)）。
 
 ## 1. スタックは 7 種類で、DevEnv は開発者ごとに 1 つできる
-デプロイの順は、表の上から下である（Front は Network の後、DevEnv より前ならよい）。入口のドメインは `cdk.json` の `gekko:domain` と `gekko:hostedZone` で、開発者の URL は `https://<利用者>.<domain>` になる。利用者の一覧は `cdk.json` の `gekko:users`（既定は `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
+デプロイの順は、表の上から下である（Front は Network の後、DevEnv より前ならよい）。入口のドメインは `cdk.json` の `gekko:domain` と `gekko:hostedZone` で、開発者の URL は `https://<利用者>.<domain>` になる。利用者の一覧は `cdk.json` の `gekko:users`（デフォルトは `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
 
 | スタック | 主な中身 |
 |---|---|
@@ -27,7 +27,8 @@ VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の 
 前提は次のとおり。
 - Node.js 22 以上と npm、AWS CLI v2、Linux x86_64 の手元（Claude Code を、VM と同じ種類のバイナリで取るため）。
 - 東京リージョンへの管理者相当の認証情報。
-- Bedrock で、`cdk.json` の `gekko:primaryModel` と `gekko:fallbackModel` が呼べること（[6. つまずきやすい点](#6-つまずきやすい点)）。
+- Bedrock で、`cdk.json` の `gekko:primaryModel` と `gekko:fallbackModel` が呼べること（[7. つまずきやすい点](#7-つまずきやすい点)）。
+- GitHub（3LO）を使うなら、credential provider を先に作る（[6. ケースを試すときの設定](#6-ケースを試すときの設定)）。`cdk.json` の `gekko:githubProvider` は `gekko18-github` を指すので、provider がないまま `--all` でデプロイすると失敗する（推定）。使わないなら、`synth`、`deploy`、`destroy` に `-c gekko:githubProvider=` を付けて空にする。
 
 ```sh
 cd step1/infra
@@ -76,11 +77,15 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 | 中継の EC2 t4g.nano（オンデマンド）と EBS 8 GB | 1 | 0.007 ドル |
 | 合計 | | 約 0.05 ドル（1 日約 1.1 ドル） |
 
-ほかに、Secrets Manager のシークレット（credential provider の分。約 2 個）が、1 個あたり月 0.40 ドルかかる。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
+ほかに、AgentCore Identity が、credential provider ごとのシークレットを Secrets Manager に作る（4 個）。単価どおりなら 1 個あたり月 0.40 ドルだが、課金されるかは確かめていない。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM は 1 回限りのスポットなので、止められない。費用を止めるには、スタックを消す。
 
-消すときは、次を実行する。S3、EFS、Cognito、ロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
+消すときは、次を実行する。S3、EFS、Cognito と、CDK が作ったロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
 - Cloud Map のサービス: 登録の Lambda が利用者ごとに作る。残っていると名前空間を消せないので、VM を消した後、Front を消す前に消す。
-- スクリプトが作ったシークレットと SSM のパラメーター。
+- SSM のパラメーター: `create-test-users.sh` が書いた `owner-sub`。
+- GitHub の credential provider: `gekko18-github`。消すと、Client secret も消える。GitHub の OAuth アプリも、使わないなら GitHub で消す。
+- Lambda のロググループ: CDK の補助の Lambda などが自動で作る `/aws/lambda/Gekko18*`。保存期間がないので、消すまで残る。
+
+EFS の自動バックアップの復旧ポイントは、AWS Backup の `aws/efs/automatic-backup-vault` に残り、35 日で自動で消える。
 
 ```sh
 npx cdk destroy Gekko18Dev-dev-a Gekko18Dev-dev-b
@@ -98,6 +103,11 @@ npx cdk destroy --all
 for u in dev-a dev-b; do
   aws ssm delete-parameter --region ap-northeast-1 --name /gekko18/$u/owner-sub
 done
+aws bedrock-agentcore-control delete-oauth2-credential-provider --region ap-northeast-1 --name gekko18-github
+for g in $(aws logs describe-log-groups --region ap-northeast-1 --log-group-name-prefix /aws/lambda/Gekko18 \
+    --query 'logGroups[].logGroupName' --output text); do
+  aws logs delete-log-group --region ap-northeast-1 --log-group-name $g
+done
 ```
 
 ## 5. 設計書から外した点
@@ -107,11 +117,15 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 |---|---|---|
 | Cognito の MFA | なし | 本番で必須（4-1） |
 | 推論のモデル | Claude Haiku 4.5（主は `jp.` の推論プロファイル、予備は `global.`） | 用途で選ぶ |
+| VM の起動 | CDK のスタックで作って消す | 起動の Lambda が、サインインで起動する（4-3） |
+| VM の上限時間 | なし。無操作と code-server の停止だけで終了する | EventBridge Scheduler で終了する（4-3） |
+| VM のイメージ | 最新の Amazon Linux 2023。起動のたびにソフトを入れるので、使えるまで約 10 分かかる | 固定の AMI（4-3） |
+| VM の購入方法 | スポット | 定めていない |
 | AZ | 1 つ | 複数 |
 | Cedar の「A だけに許す」（C9） | ユーザー名のタグで書く | 照合のキーは `sub`（4-2） |
 
-## 6. つまずきやすい点
-- **ケースのための設定の切り替え:** `-c` で値を渡し、`npx cdk deploy --all` で反映する。
+## 6. ケースを試すときの設定
+設定を切り替えるケースでは、`-c` で次の値を渡し、`npx cdk deploy --all` で反映する。
 
 | ケース | 渡す値 |
 |---|---|
@@ -121,19 +135,20 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | C42 | `aws___run_script` を forbid する（`gekko:forbidAwsRunScript=true`） |
 
 - **C47（VM の外から呼ぶ）:** 利用者の web クライアントの戻り先に `http://localhost:8765/callback` を一時的に足す。検証の担当者が、自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行し、表示された URL でサインインする。スクリプトは、トークンを表示せずに両方の Gateway を呼び、状態コードだけを出す。終わったら、戻り先を外す。
-
-- **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は文書で確かめておらず、既定は `aws-mcp` にした。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直し、使った名前を記録に書く（検証計画の制約）。
 - **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作る。AgentCore Identity のコンソールの Outbound Auth で、GitHub の OAuth client（credential provider）を作る。Client ID と Client secret は、そこで入れる。表示される callback URL を、OAuth アプリのコールバック URL に登録する。provider の名前を `gekko:githubProvider` に入れてデプロイすると、GitHub のターゲットと Consent portal ができる。CDK は provider を作らないので、Client secret はテンプレートにもデプロイにも出てこない。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
   - 組織がサードパーティのアクセスを制限しているか確かめる。制限しているときは、組織の Settings → Third-party Access → OAuth app policy で、OAuth アプリを承認する。承認がないと、組織のリポジトリへの操作は 403 になる。
   - PR の作成には、スコープ `repo` が要る（`gateway-stack.ts` で指定済み）。`repo` は非公開のリポジトリにも及ぶ。
   - 使う GitHub のツールは `gekko:githubTools` で選ぶ。ツールを足すときは、`gateway-stack.ts` の `githubSchemas` に引数を書く。
   - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
+- **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
+- **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
+
+## 7. つまずきやすい点
+- **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は `aws-mcp` で通った（C39）。文書には書かれていない。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直す。
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **`cdk deploy --all` で中継が作り直される:** Amazon Linux の新しい AMI が出ると、中継の作り直しと CloudFront の更新が差分に入る。VM だけを作り直すときは、`npx cdk deploy Gekko18Dev-<利用者> --exclusively` で、ほかのスタックを除く。
-- **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
-- **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
 - **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。
 - **ブラウザを閉じた:** code-server への接続がなくなってから 30 分（`gekko:idleTimeoutMinutes`）で、code-server が終了し、VM も終了する。数え始めは code-server の起動時からなので、デプロイの後もこの時間内に `SiteUrl` を開く。タブを開いている間は終了しないので、AI に長い作業を任せるときはタブを閉じない。
 - **code-server が止まった:** VM は自分で終了する。端末の Claude Code も一緒に止まるので、残す理由がないためである。VM の中で再起動（`reboot`）しても終了する。調べるために残したいときは、先に `sudo touch /etc/gekko/keep-vm` を実行する。作り直しは、次の項目の手順と同じである。

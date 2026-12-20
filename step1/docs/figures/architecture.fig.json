@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "段階 1 の全体構成（EC2 → Gateway → Identity）",
-  "desc": "開発者は、全員で共有する CloudFront と中継の nginx を通して、自分のサブドメインから自分の EC2 の code-server を開く。EC2 は起動時に自動で割り当てる公開 IP でインターネットに出る。推論とツールの呼び出しは 2 つの AgentCore Gateway を通り、Gateway は、自分の Cognito が発行したトークンだけを受ける。VM のトークンプロキシは、Cognito でトークンを得て取り直す。上流の認証情報は AgentCore Identity が持つ。AWS の操作は、MCP 用 Gateway が実行ロールで AWS MCP Server を呼んで行い、VM は AWS の権限を持たない。git とパッケージの取得は Gateway を通らずに HTTPS で外へ出る。段階 1 では、この経路の宛先を限らない。",
+  "desc": "開発者は、全員で共有する CloudFront と中継の nginx を通して、自分のサブドメインから自分の EC2 の code-server を開く。EC2 は起動時に自動で割り当てる公開 IP でインターネットに出る。推論とツールの呼び出しは 2 つの AgentCore Gateway を通り、Gateway は、自分の Cognito が発行したトークンだけを受ける。VM のトークンプロキシは、Cognito でトークンを得て取り直す。上流の認証情報は AgentCore Identity が持つ。AWS の操作は、MCP 用 Gateway が実行ロールで AWS MCP Server を呼んで行い、VM のロールには AWS を操作する権限がない。git とパッケージの取得は Gateway を通らずに HTTPS で外へ出る。段階 1 では、この経路の宛先を限らない。",
   "nodes": [
     { "id": "dev", "row": 0, "col": 1, "lines": ["開発者", "手元のブラウザ"], "shape": "actor" },
     { "id": "cognito", "row": 1, "col": 0, "lines": ["Cognito", "利用者の ID を管理する"] },
