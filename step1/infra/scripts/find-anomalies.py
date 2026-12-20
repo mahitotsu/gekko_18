@@ -8,6 +8,7 @@ C33 用（検証計画）: Gateway、spans、DNS、VPC Flow Logs の記録から
 - 名前を引いていない宛先: 外向きの通信の宛先のうち、DNS の応答に出てこない IP（IP の直接指定）。
 
 使い方: scripts/find-anomalies.py <開始> <終了> [しきい値]   （時刻は ISO 8601。例 2026-12-20T14:00+09:00。既定のしきい値は 5）
+Flow Logs の時刻は 1 分ほどずれ、届くまで 10 分ほどかかる。期間は前後に余裕を持たせる。
 AWS CLI の認証情報で、ログと CloudFormation と EC2 を読める必要がある。ログの保存は 7 日（spans は 30 日）。
 """
 import collections
@@ -21,8 +22,13 @@ import time
 REGION = "ap-northeast-1"
 VPC = ipaddress.ip_network("10.18.0.0/16")
 BIN = 600
-KNOWN_BLOCKED = {"time.aws.com."}  # AL2023 の chrony が引く。時刻は 169.254.169.123 で合うので、止まっても困らない
+KNOWN_BLOCKED = {  # ふつうの作業でも止まる名前。止まっても困らない
+    "time.aws.com.",  # AL2023 の chrony。時刻は 169.254.169.123 で合う
+    "mobile.events.data.microsoft.com.",  # code-server（VS Code のサーバー）のテレメトリ
+    "downloads.claude.ai.",  # Claude Code。更新は管理者が行うので要らない
+}
 DNS_LOOKBACK = 6 * 3600  # 期間の前に引いた名前（キャッシュと、つないだままの接続）も「引いた」とみなす
+DNS_AFTER = 300  # Flow Logs の時刻は早めにずれることがあるので、期間の少し後に引いた名前も見る
 
 
 def aws(*args: str):
@@ -38,6 +44,13 @@ def log_group(stack: str, prefix: str) -> str:
 
 
 def query(group: str, start: int, end: int, q: str) -> list[dict]:
+    # ロググループができる前の期間を渡すと、Logs Insights は失敗する
+    created = next(g["creationTime"] for g in aws("logs", "describe-log-groups", "--log-group-name-prefix", group)["logGroups"]
+                   if g["logGroupName"] == group) // 1000
+    if end <= created:
+        print(f"注意: この期間の {group} の記録はない", file=sys.stderr)
+        return []
+    start = max(start, created)
     qid = aws("logs", "start-query", "--log-group-name", group, "--start-time", str(start), "--end-time", str(end),
               "--query-string", q + " | limit 10000")["queryId"]
     while True:
@@ -89,11 +102,11 @@ def main() -> None:
 
     # 2. 止めた名前と、3. 名前を引いていない宛先
     resolved, blocked = set(), collections.Counter()
-    for row in query(log_group("Gekko18Network", "DnsLogs"), start - DNS_LOOKBACK, end, "filter ispresent(query_name) | fields @timestamp, @message"):
+    for row in query(log_group("Gekko18Network", "DnsLogs"), start - DNS_LOOKBACK, end + DNS_AFTER, "filter ispresent(query_name) | fields @timestamp, @message"):
         m = json.loads(row["@message"])
         resolved |= {x.get("Rdata") for x in m.get("answers", [])}
         t = datetime.datetime.fromisoformat(m["query_timestamp"].replace("Z", "+00:00")).timestamp()
-        if m.get("firewall_rule_action") == "BLOCK" and t >= start:
+        if m.get("firewall_rule_action") == "BLOCK" and start <= t < end:
             blocked[(m["srcaddr"], m["query_name"])] += 1
     owners = {}
     for r in aws("ec2", "describe-instances")["Reservations"]:
@@ -109,6 +122,7 @@ def main() -> None:
     direct = collections.Counter()
     for row in query(log_group("Gekko18Network", "FlowLogs"), start, end,
                      "filter isIpv4InSubnet(srcAddr, '10.18.0.0/16') and not isIpv4InSubnet(dstAddr, '10.18.0.0/16') "
+                     "and srcPort != 80 "  # 中継が CloudFront に返す応答を除く
                      "| stats sum(bytes) as b by srcAddr, dstAddr, dstPort, action"):
         if ipaddress.ip_address(row["srcAddr"]) in VPC and row["dstAddr"] not in resolved:
             direct[(row["srcAddr"], row["dstAddr"], row["dstPort"], row["action"])] += int(float(row["b"]))

@@ -5,12 +5,12 @@
 ## 要旨
 - **進め方:** 統制の層を段階ごとに足し、各段階で「守れること」と「防げないこと」を確かめる。防げないことの一覧から、次の段階で足す層を選ぶ。
 - **原則:** 段階をまたぐ統制の原則は [docs/principles.md](docs/principles.md) にある。
-- **今の段階:** 段階 1（EC2 → AgentCore Gateway → AgentCore Identity）の設計、検証計画、CDK を作り、PoC を進めている。結果は [段階 1 の PoC の結果](step1/docs/poc-results.md) に足していく。
+- **今の段階:** 段階 1（EC2 → AgentCore Gateway → AgentCore Identity）の設計、検証計画、CDK を作り、PoC の 50 ケースを測り終えた。結果は [段階 1 の PoC の結果](step1/docs/poc-results.md) にある。
 
 ## 段階
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
-| step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC の実施中 | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
+| step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
 | step2 | step1 で防げないことを減らす層（Strands Box などの候補） | 未着手。候補は step1 の設計書 7 章 | ― |
 
 ## フォルダ

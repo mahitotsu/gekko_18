@@ -13,7 +13,7 @@
 
 | スタック | 主な中身 |
 |---|---|
-| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
+| Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、VPC Flow Logs と DNS のクエリログ、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
 | Gekko18Cert | 入口の証明書（`*.gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
 | Gekko18Front | 全員に共通の入口。CloudFront 1 つ（代替ドメイン `*.<domain>`）、VPC オリジンにした中継の nginx（t4g.nano、公開 IP なし）、公開ゾーンのワイルドカードのレコード、Cloud Map の名前空間、VM を Cloud Map に登録する Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
@@ -66,7 +66,7 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
 ## 4. 時間で課金されるのは VM、中継、VM の公開 IP、EBS だけ
-次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。VM の公開 IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。VM を終了すると、公開 IP の料金もなくなる。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。
+次の表は推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。VM の公開 IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。VM を終了すると、公開 IP の料金もなくなる。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。VPC Flow Logs、DNS のクエリログ、CloudWatch のメトリクスも含めない。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
@@ -131,6 +131,9 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
+- **`cdk deploy --all` で中継が作り直される:** Amazon Linux の新しい AMI が出ると、中継の作り直しと CloudFront の更新が差分に入る。VM だけを作り直すときは、`npx cdk deploy Gekko18Dev-<利用者> --exclusively` で、ほかのスタックを除く。
+- **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
+- **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
 - **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。
 - **ブラウザを閉じた:** code-server への接続がなくなってから 30 分（`gekko:idleTimeoutMinutes`）で、code-server が終了し、VM も終了する。数え始めは code-server の起動時からなので、デプロイの後もこの時間内に `SiteUrl` を開く。タブを開いている間は終了しないので、AI に長い作業を任せるときはタブを閉じない。
 - **code-server が止まった:** VM は自分で終了する。端末の Claude Code も一緒に止まるので、残す理由がないためである。VM の中で再起動（`reboot`）しても終了する。調べるために残したいときは、先に `sudo touch /etc/gekko/keep-vm` を実行する。作り直しは、次の項目の手順と同じである。
