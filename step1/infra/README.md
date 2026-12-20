@@ -120,6 +120,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | VM のイメージ | 最新の Amazon Linux 2023。起動のたびにソフトを入れるので、使えるまで約 10 分かかる | 固定の AMI（4-3） |
 | VM の購入方法 | スポット | 定めていない |
 | AZ | 1 つ | 複数 |
+| Cedar のモード | 初めから `ENFORCE` | 新しいポリシーは `LOG_ONLY` で始める（4-7） |
 | Cedar の「A だけに許す」（C9） | ユーザー名のタグで書く | 照合のキーは `sub`（4-2） |
 
 ## 6. ケースを試すときの設定
@@ -144,7 +145,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 
 ## 7. つまずきやすい点
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は `aws-mcp` で通った（C39）。文書には書かれていない。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直す。
-- **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`PortalCallback`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは `PortalCallback` も作り直す。
+- **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`gateway-stack.ts` の `PortalCallback2`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは、カスタムリソースの ID を変えてデプロイし、作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **`cdk deploy --all` で中継が作り直される:** Amazon Linux の新しい AMI が出ると、中継の作り直しと CloudFront の更新が差分に入る。VM だけを作り直すときは、`npx cdk deploy Gekko18Dev-<利用者> --exclusively` で、ほかのスタックを除く。
