@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>開発環境を準備しています</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:system-ui,sans-serif;margin:4rem auto;max-width:32rem;padding:0 1rem;color:#222}
+#t{color:#666;font-size:.9rem}</style>
+</head><body>
+<h1>開発環境を準備しています</h1>
+<p id="s">VM を起動しています。数分かかります。この画面は開いたままにしてください。</p>
+<p id="t"></p>
+<script>
+const params = new URLSearchParams(location.search);
+const rdRaw = params.get("rd") || "/";
+const rd = rdRaw.startsWith("/") && !rdRaw.startsWith("//") ? rdRaw : "/";
+const started = Date.now();
+const label = { pending: "VM を起動しています。", running: "VM の中で準備をしています。", "shutting-down": "前の VM を終了しています。", none: "VM がありません。" };
+async function tick() {
+  const sec = Math.round((Date.now() - started) / 1000);
+  document.getElementById("t").textContent = `経過 ${sec} 秒`;
+  try {
+    const st = await (await fetch("/_launch/status", { cache: "no-store" })).json();
+    document.getElementById("s").textContent = (label[st.status] || st.status) + " この画面は開いたままにしてください。";
+    if (st.status === "none") { location.replace("/_launch/start?rd=" + encodeURIComponent(rd)); return; }
+    if (st.status === "running") {
+      const h = await fetch("/_vm/health", { cache: "no-store" });
+      if (h.status === 200) { location.replace(rd); return; }
+    }
+  } catch (e) { /* 中継の入れ替えの間は失敗する。次の回に聞き直す */ }
+  setTimeout(tick, 3000);
+}
+tick();
+</script>
+</body></html>

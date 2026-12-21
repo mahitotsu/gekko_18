@@ -7,8 +7,11 @@ running では VM の private IP を登録し、terminated では外す。
 CDK の外で起動した VM も、タグだけでつながる（将来の動的な割り当て）。
 利用者 1 人に VM は 1 台なので、running では同じサービスにある別の VM の登録を外す。
 
-中継（タグ gekko18-role=relay）が running になったら、公開のホストゾーンの中継の名前（RELAY_NAME）を
-その公開 IP に書き換える。CloudFront のオリジンはこの名前を指すので、ASG が中継を替えても届く。
+中継（タグ gekko18-role=relay）は、ASG の「EC2 Instance Launch Successful」で、公開のホストゾーンの
+中継の名前（RELAY_NAME）をその公開 IP に書き換える。中継は nginx の用意ができてからライフサイクルフックを
+完了させるので、用意のできていない中継を指すことはない。CloudFront のオリジンはこの名前を指す。
+
+VM が terminated になったら、上限時間の終了の予定を消す。起動中と実行中の VM が 0 台なら、中継も 0 台にする。
 """
 import os
 
@@ -20,7 +23,10 @@ TTL = 10
 ZONE_ID = os.environ["ZONE_ID"]
 RELAY_NAME = os.environ["RELAY_NAME"]
 RELAY_TTL = 60
+RELAY_ASG = os.environ["RELAY_ASG"]
 route53 = boto3.client("route53")
+asg = boto3.client("autoscaling")
+scheduler = boto3.client("scheduler")
 ec2 = boto3.client("ec2")
 sd = boto3.client("servicediscovery")
 
@@ -42,9 +48,9 @@ def _service_id(name: str, create: bool) -> str | None:
     return s["Service"]["Id"]
 
 
-def _relay(instance_id: str, state: str, inst: dict) -> dict:
-    if state != "running":
-        return {"skipped": f"relay {instance_id} is {state}"}
+def _relay(instance_id: str) -> dict:
+    res = ec2.describe_instances(InstanceIds=[instance_id])
+    inst = next((i for r in res["Reservations"] for i in r["Instances"]), {})
     ip = inst.get("PublicIpAddress")
     if not ip:
         return {"skipped": f"relay {instance_id} has no public IP"}
@@ -56,7 +62,26 @@ def _relay(instance_id: str, state: str, inst: dict) -> dict:
     return {"relay": instance_id, "ip": ip}
 
 
+def _after_vm_end(instance_id: str) -> None:
+    try:
+        scheduler.delete_schedule(Name=f"gekko18-{instance_id}")
+        print(f"deleted the end schedule of {instance_id}", flush=True)
+    except scheduler.exceptions.ResourceNotFoundException:
+        pass
+    pages = ec2.get_paginator("describe_instances").paginate(Filters=[
+        {"Name": "tag:project", "Values": [PROJECT]},
+        {"Name": "tag-key", "Values": ["Owner"]},
+        {"Name": "instance-state-name", "Values": ["pending", "running"]},
+    ])
+    if not any(r["Instances"] for p in pages for r in p["Reservations"]):
+        asg.set_desired_capacity(AutoScalingGroupName=RELAY_ASG, DesiredCapacity=0, HonorCooldown=False)
+        print("no VM is left; relay desired capacity set to 0", flush=True)
+
+
 def handler(event, _context):
+    if event.get("source") == "aws.autoscaling":
+        instance_id = event.get("detail", {}).get("EC2InstanceId")
+        return _relay(instance_id) if instance_id else {"skipped": "no instance id"}
     detail = event.get("detail", {})
     instance_id, state = detail.get("instance-id"), detail.get("state")
     if not instance_id or state not in ("running", "terminated"):
@@ -64,8 +89,8 @@ def handler(event, _context):
     res = ec2.describe_instances(InstanceIds=[instance_id])
     inst = next((i for r in res["Reservations"] for i in r["Instances"]), None)
     tags = {t["Key"]: t["Value"] for t in (inst or {}).get("Tags", [])}
-    if tags.get("project") == PROJECT and tags.get("gekko18-role") == "relay":
-        return _relay(instance_id, state, inst)
+    if tags.get("gekko18-role") == "relay":
+        return {"skipped": f"relay {instance_id} is handled by the ASG event"}
     if tags.get("project") != PROJECT or not tags.get("Owner"):
         return {"skipped": f"{instance_id} is not a {PROJECT} VM"}
     owner = tags["Owner"]
@@ -78,6 +103,7 @@ def handler(event, _context):
                 print(f"deregistered {instance_id} from {owner}", flush=True)
             except sd.exceptions.InstanceNotFound:
                 pass
+        _after_vm_end(instance_id)
         return {"deregistered": instance_id}
 
     ip = inst.get("PrivateIpAddress")

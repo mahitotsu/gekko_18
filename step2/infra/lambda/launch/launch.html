@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>サインインに移っています</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+// CloudFront は、VM か中継がないとき、元の URL のままこの画面を返す（リダイレクトは返せない）。
+// 描く前に、元のパスを戻り先にしてサインインへ移る
+(function () {
+  var here = location.pathname + location.search;
+  var rd = here.indexOf("/_launch") === 0 ? "/" : here;
+  location.replace("/_launch/start?rd=" + encodeURIComponent(rd));
+})();
+</script>
+<style>
+body{font-family:system-ui,sans-serif;margin:4rem auto;max-width:32rem;padding:0 1rem;color:#666}
+/* 移るのに 1 秒以上かかったときだけ、文を出す */
+p{opacity:0;animation:show 0s linear 1s forwards}
+@keyframes show{to{opacity:1}}
+</style>
+</head><body>
+<p>サインインに移っています。<a href="/_launch/start">進まないときはこちら</a></p>
+</body></html>
