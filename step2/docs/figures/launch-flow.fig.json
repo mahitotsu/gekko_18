@@ -1,0 +1,183 @@
+{
+  "kind": "grid",
+  "title": "開発者がサブドメインを開いてから code-server が開くまで（段階 2、縦のスイムレーン）",
+  "desc": "中継か VM がなければ、CloudFront は起動の画面を返す。起動の Lambda は Cognito でサインインさせ、sub が所有者のときだけ VM を起動し、中継を 1 台にする。中継は nginx の用意ができてから名前を書き換えさせ、VM は起動処理を進める。ブラウザは準備中の画面で待ち、VM が応えたら code-server に入る。",
+  "lanes": {
+    "dir": "vertical",
+    "items": [
+      {
+        "label": "ブラウザ"
+      },
+      {
+        "label": "CloudFront"
+      },
+      {
+        "label": "起動の Lambda"
+      },
+      {
+        "label": "中継と VM"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "row": 0,
+      "col": 0,
+      "shape": "initial"
+    },
+    {
+      "id": "open",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "サブドメイン",
+        "を開く"
+      ]
+    },
+    {
+      "id": "reach",
+      "row": 1,
+      "col": 1,
+      "shape": "decision",
+      "lines": [
+        "中継と VM に",
+        "届くか"
+      ]
+    },
+    {
+      "id": "cs1",
+      "row": 1,
+      "col": 3,
+      "shape": "terminator",
+      "lines": [
+        "code-server"
+      ]
+    },
+    {
+      "id": "page",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "起動の画面",
+        "（503）"
+      ]
+    },
+    {
+      "id": "signin",
+      "row": 2,
+      "col": 2,
+      "lines": [
+        "サインイン",
+        "（PKCE）"
+      ]
+    },
+    {
+      "id": "owner",
+      "row": 3,
+      "col": 2,
+      "shape": "decision",
+      "lines": [
+        "sub は",
+        "所有者か"
+      ]
+    },
+    {
+      "id": "deny",
+      "row": 3,
+      "col": 0,
+      "shape": "terminator",
+      "lines": [
+        "拒否の画面"
+      ]
+    },
+    {
+      "id": "launch",
+      "row": 4,
+      "col": 2,
+      "lines": [
+        "VM を起動",
+        "中継を 1 台に"
+      ]
+    },
+    {
+      "id": "up",
+      "row": 5,
+      "col": 3,
+      "lines": [
+        "中継の用意",
+        "名前の書き換え",
+        "VM の起動処理"
+      ]
+    },
+    {
+      "id": "wait",
+      "row": 6,
+      "col": 0,
+      "lines": [
+        "準備中の",
+        "画面で待つ"
+      ]
+    },
+    {
+      "id": "cs2",
+      "row": 6,
+      "col": 3,
+      "shape": "terminator",
+      "lines": [
+        "code-server"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "open"
+    },
+    {
+      "from": "open",
+      "to": "reach"
+    },
+    {
+      "from": "reach",
+      "to": "cs1",
+      "label": "届く"
+    },
+    {
+      "from": "reach",
+      "to": "page",
+      "label": "届かない"
+    },
+    {
+      "from": "page",
+      "to": "signin"
+    },
+    {
+      "from": "signin",
+      "to": "owner"
+    },
+    {
+      "from": "owner",
+      "to": "deny",
+      "label": "違う"
+    },
+    {
+      "from": "owner",
+      "to": "launch",
+      "label": "所有者"
+    },
+    {
+      "from": "launch",
+      "to": "up"
+    },
+    {
+      "from": "launch",
+      "to": "wait"
+    },
+    {
+      "from": "wait",
+      "to": "cs2",
+      "label": "応えた"
+    }
+  ]
+}

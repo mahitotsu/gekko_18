@@ -171,17 +171,7 @@ export class FrontStack extends Stack {
     cdk.Tags.of(relayAsg).add('Name', `${cfg.prefix}-relay`);
     cdk.Tags.of(relayAsg).add('gekko18-role', 'relay');
 
-    // ---------------- VM の管理: 起動の Lambda と上限時間の予定 ----------------
-    // 上限時間で VM を終了する、EventBridge Scheduler のロール。PoC の VM だけを終了できる
-    const schedulerRole = new iam.Role(this, 'EndScheduleRole', {
-      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
-      description: 'Terminates a gekko18 VM when its maximum lifetime ends',
-    });
-    schedulerRole.addToPolicy(new iam.PolicyStatement({
-      actions: ['ec2:TerminateInstances'],
-      resources: [`arn:aws:ec2:${this.region}:${this.account}:instance/*`],
-      conditions: { StringEquals: { 'aws:ResourceTag/project': project } },
-    }));
+    // ---------------- VM の管理: 起動の Lambda ----------------
     const launch = new lambda.Function(this, 'Launch', {
       runtime: lambda.Runtime.PYTHON_3_13,
       architecture: lambda.Architecture.ARM_64,
@@ -191,7 +181,6 @@ export class FrontStack extends Stack {
       memorySize: 256,
       environment: {
         PROJECT_TAG: project, PARAM_PREFIX: cfg.paramPrefix, DOMAIN: cfg.domain, RELAY_ASG: relayAsgName,
-        MAX_HOURS: String(cfg.maxHours), SCHEDULER_ROLE_ARN: schedulerRole.roleArn,
       },
     });
     const ec2Arn = (resource: string, account: string = this.account) => `arn:aws:ec2:${this.region}:${account}:${resource}`;
@@ -221,11 +210,6 @@ export class FrontStack extends Stack {
       resources: Object.values(network.users).map((u) => u.role.roleArn),
       conditions: { StringEquals: { 'iam:PassedToService': 'ec2.amazonaws.com' } },
     }));
-    launch.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['scheduler:CreateSchedule'],
-      resources: [`arn:aws:scheduler:${this.region}:${this.account}:schedule/default/gekko18-*`],
-    }));
-    launch.addToRolePolicy(new iam.PolicyStatement({ actions: ['iam:PassRole'], resources: [schedulerRole.roleArn] }));
     launch.addToRolePolicy(new iam.PolicyStatement({ actions: ['autoscaling:DescribeAutoScalingGroups'], resources: ['*'] }));
     launch.addToRolePolicy(new iam.PolicyStatement({
       actions: ['autoscaling:SetDesiredCapacity'],
@@ -294,10 +278,6 @@ export class FrontStack extends Stack {
         RELAY_ASG: relayAsgName,
       },
     });
-    register.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['scheduler:DeleteSchedule'],
-      resources: [`arn:aws:scheduler:${this.region}:${this.account}:schedule/default/gekko18-*`],
-    }));
     register.addToRolePolicy(new iam.PolicyStatement({
       actions: ['autoscaling:SetDesiredCapacity'],
       resources: [`arn:aws:autoscaling:${this.region}:${this.account}:autoScalingGroup:*:autoScalingGroupName/${relayAsgName}`],

@@ -11,7 +11,7 @@ CDK の外で起動した VM も、タグだけでつながる（将来の動的
 中継の名前（RELAY_NAME）をその公開 IP に書き換える。中継は nginx の用意ができてからライフサイクルフックを
 完了させるので、用意のできていない中継を指すことはない。CloudFront のオリジンはこの名前を指す。
 
-VM が terminated になったら、上限時間の終了の予定を消す。起動中と実行中の VM が 0 台なら、中継も 0 台にする。
+VM が terminated になり、起動中と実行中の VM が 0 台なら、中継も 0 台にする。
 """
 import os
 
@@ -26,7 +26,6 @@ RELAY_TTL = 60
 RELAY_ASG = os.environ["RELAY_ASG"]
 route53 = boto3.client("route53")
 asg = boto3.client("autoscaling")
-scheduler = boto3.client("scheduler")
 ec2 = boto3.client("ec2")
 sd = boto3.client("servicediscovery")
 
@@ -63,11 +62,6 @@ def _relay(instance_id: str) -> dict:
 
 
 def _after_vm_end(instance_id: str) -> None:
-    try:
-        scheduler.delete_schedule(Name=f"gekko18-{instance_id}")
-        print(f"deleted the end schedule of {instance_id}", flush=True)
-    except scheduler.exceptions.ResourceNotFoundException:
-        pass
     pages = ec2.get_paginator("describe_instances").paginate(Filters=[
         {"Name": "tag:project", "Values": [PROJECT]},
         {"Name": "tag-key", "Values": ["Owner"]},

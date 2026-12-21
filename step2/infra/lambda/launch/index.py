@@ -28,8 +28,6 @@ PROJECT = os.environ.get("PROJECT_TAG", "gekko18-poc")
 PARAM_PREFIX = os.environ.get("PARAM_PREFIX", "/gekko18")
 DOMAIN = os.environ.get("DOMAIN", "")
 RELAY_ASG = os.environ.get("RELAY_ASG", "")
-MAX_HOURS = float(os.environ.get("MAX_HOURS", "10"))
-SCHEDULER_ROLE = os.environ.get("SCHEDULER_ROLE_ARN", "")
 COOKIE = "gekko_launch"
 USER_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 STATES = ["pending", "running", "shutting-down"]
@@ -38,7 +36,6 @@ HERE = os.path.dirname(__file__)
 ec2 = boto3.client("ec2")
 ssm = boto3.client("ssm")
 asg = boto3.client("autoscaling")
-scheduler = boto3.client("scheduler")
 
 
 # ---------------- 純粋な部分（tests で試す） ----------------
@@ -147,25 +144,7 @@ def _launch(user: str) -> dict:
                             "AssociatePublicIpAddress": True}],
         ClientToken=hashlib.sha256(f"{user}:{minute}".encode()).hexdigest(),
         TagSpecifications=[{"ResourceType": "instance", "Tags": tags}, {"ResourceType": "volume", "Tags": tags}])
-    inst = res["Instances"][0]
-    _schedule_end(inst["InstanceId"])
-    return inst
-
-
-def _schedule_end(instance_id: str) -> None:
-    """上限時間の終了の予定を 1 件入れる。VM が先に終わったら、登録の Lambda が消す。"""
-    at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=MAX_HOURS)
-    try:
-        scheduler.create_schedule(
-            Name=f"gekko18-{instance_id}",
-            ScheduleExpression=f"at({at.strftime('%Y-%m-%dT%H:%M:%S')})",
-            ScheduleExpressionTimezone="UTC",
-            FlexibleTimeWindow={"Mode": "OFF"},
-            ActionAfterCompletion="DELETE",
-            Target={"Arn": "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances", "RoleArn": SCHEDULER_ROLE,
-                    "Input": json.dumps({"InstanceIds": [instance_id]})})
-    except scheduler.exceptions.ConflictException:
-        pass  # 同じ VM に、すでに予定がある（ClientToken で同じ VM が返ったとき）
+    return res["Instances"][0]
 
 
 # ---------------- HTTP ----------------

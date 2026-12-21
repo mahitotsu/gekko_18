@@ -1,7 +1,6 @@
 #!/bin/bash
 # スタックを消す前に、CloudFormation の外で Lambda が作ったものを片付ける（段階 2）。
 # - 起動の Lambda が起動した VM（タグ project=gekko18-poc と Owner）を終了する
-# - 上限時間の終了の予定（EventBridge Scheduler の gekko18-*）を消す
 # - 中継の ASG を 0 台にする
 # - 登録の Lambda が作った Cloud Map のサービスと、中継の名前のレコード（gekko18-relay.<hostedZone>）を消す
 # これをしないと、Front スタックの削除が Cloud Map の名前空間で止まる。何度実行してもよい。
@@ -22,11 +21,6 @@ if [ -n "$IDS" ]; then
   aws ec2 wait instance-terminated --instance-ids $IDS
   echo "終了した: $IDS"
 fi
-
-echo "== 上限時間の予定を消す"
-for name in $(aws scheduler list-schedules --name-prefix gekko18- --query 'Schedules[].Name' --output text); do
-  aws scheduler delete-schedule --name "$name" && echo "消した: $name"
-done
 
 echo "== 中継を 0 台にする"
 if aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names gekko18-relay --query 'AutoScalingGroups[0]' --output text | grep -q gekko18-relay; then

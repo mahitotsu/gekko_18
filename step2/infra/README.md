@@ -1,6 +1,6 @@
 # PoC 環境の IaC（infra）
 
-**この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 2 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 1 の設計書](../../step1/docs/blueprint.md) と段階 2 の検証計画の 2 章にあり、ここには手順と、PoC で設計書から外した点だけを書く。
+**この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 2 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 2 の設計書](../docs/blueprint.md) と [段階 1 の設計書](../../step1/docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
 - **作るもの:** 7 種類のスタックで、VPC、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM の起動テンプレートを作る。VM は、開発者が自分の URL を開くと起動の Lambda が起動する（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
@@ -15,7 +15,7 @@
 |---|---|
 | Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、VPC Flow Logs と DNS のクエリログ、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
 | Gekko18Cert | 入口の証明書（`*.gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
-| Gekko18Front | 全員に共通の入口と VM の管理。CloudFront 1 つ（代替ドメイン `*.<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*`）、登録の Lambda、上限時間の終了に使う Scheduler のロール |
+| Gekko18Front | 全員に共通の入口と VM の管理。CloudFront 1 つ（代替ドメイン `*.<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*`）、登録の Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
 | Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
 | Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、リソースポリシー（自分の Cognito が発行し、scope `gateway/invoke` を持つトークンだけを受ける）、credential provider、Consent portal（GitHub を使うときだけ） |
@@ -70,7 +70,7 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
 ## 4. 時間で課金されるのは VM、中継、公開 IP、EBS で、どれも使う間だけ動く
-VM は、開発者が開いてから、無操作か上限時間（`gekko:maxHours`、既定 10 時間）で終了するまで動く。中継は、VM が 1 台でもある間だけ動く。次の表は、2 人が使っている間の推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。VM の公開 IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。VM を終了すると、公開 IP の料金もなくなる。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。VPC Flow Logs、DNS のクエリログ、CloudWatch のメトリクスも含めない。
+VM は、開発者が開いてから、code-server が止まって終了するまで動く。code-server は、ブラウザの接続がない状態が 30 分続くと止まる。中継は、VM が 1 台でもある間だけ動く。次の表は、2 人が使っている間の推定である。EC2 と EBS は、2026-12-16 に Pricing API とスポット価格の履歴で引いた東京の単価から出した。中継の t4g.nano と Cloud Map は、2026-12-17 に Pricing API で引いた。VM の公開 IP は、パブリック IPv4 の公開単価（1 個 1 時間 0.005 ドル）から出した。VM を終了すると、公開 IP の料金もなくなる。使った分だけ課金される資源は含めない（Gateway の呼び出し、Bedrock、CloudFront、EFS、Lambda、DNS Firewall の問い合わせ）。VPC Flow Logs、DNS のクエリログ、CloudWatch のメトリクスも含めない。
 
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
@@ -83,7 +83,7 @@ VM は、開発者が開いてから、無操作か上限時間（`gekko:maxHour
 ほかに、AgentCore Identity が、credential provider ごとのシークレットを Secrets Manager に作る（4 個）。単価どおりなら 1 個あたり月 0.40 ドルだが、課金されるかは確かめていない。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM と中継が 0 台の間に残る費用は、これらと、S3 のソフト、ログで、月数ドル程度である（推定）。
 
 スタックは、段階を終えるときだけ消す。消すのは取り消せない操作なので、関係者に確かめてから行う。消すときは、次を実行する。S3、EFS、Cognito と、CDK が作ったロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
-- Lambda が作ったもの: 起動した VM、上限時間の予定、Cloud Map のサービス、中継の名前のレコード。`scripts/cleanup.sh` が消す。Cloud Map のサービスが残っていると、Front の削除が名前空間で止まる。
+- Lambda が作ったもの: 起動した VM、Cloud Map のサービス、中継の名前のレコード。`scripts/cleanup.sh` が消す。Cloud Map のサービスが残っていると、Front の削除が名前空間で止まる。
 - SSM のパラメーター: `create-test-users.sh` が書いた `owner-sub`。
 - GitHub の credential provider: `gekko18-github`。消すと、Client secret も消える。GitHub の OAuth アプリも、使わないなら GitHub で消す。
 - Lambda のロググループ: CDK の補助の Lambda などが自動で作る `/aws/lambda/Gekko18*`。保存期間がないので、消すまで残る。
@@ -123,7 +123,6 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | C10 | 止める利用者の `sub` を渡す（`gekko:blockedSub=<sub>`） |
 | C42 | `aws___run_script` を forbid する（`gekko:forbidAwsRunScript=true`） |
 | D4（無操作） | 無操作の時間を 2 分にする（`gekko:idleTimeoutMinutes=2`。DevEnv スタック） |
-| D4（上限時間） | 上限時間を 6 分にする（`gekko:maxHours=0.1`。Front スタック） |
 | 中継の試し | 試しの裏側を作る（`gekko:probe=true`。[中継の試しの結果](../docs/relay-probe-results.md)） |
 
 - **C47（VM の外から呼ぶ）:** 利用者の web クライアントの戻り先に `http://localhost:8765/callback` を一時的に足す。検証の担当者が、自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行し、表示された URL でサインインする。スクリプトは、トークンを表示せずに両方の Gateway を呼び、状態コードだけを出す。終わったら、戻り先を外す。

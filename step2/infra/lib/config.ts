@@ -39,8 +39,6 @@ export interface PocConfig {
   readonly spot: boolean;
   /** ブラウザの接続が切れてから code-server が終了し、VM が消えるまでの分（2 以上）。 */
   readonly idleTimeoutMinutes: number;
-  /** VM の上限時間（時間）。起動の Lambda が、この時間の後に終了する予定を入れる（段階 2 の計画 2-1）。 */
-  readonly maxHours: number;
   /** true なら、中継の試しの裏側（Probe スタック）を作る。 */
   readonly probe: boolean;
   /** 開発者の入口のドメイン。開発者ごとに <利用者>.<domain> になる（設計書 4-2）。 */
@@ -59,7 +57,6 @@ export function readConfig(app: App): PocConfig {
   const cfg = read(app);
   // code-server は 60 秒以下の値を受け付けず、起動に失敗する（そのまま VM も終了する）
   if (!(cfg.idleTimeoutMinutes >= 2)) throw new Error('gekko:idleTimeoutMinutes must be 2 or more');
-  if (!(cfg.maxHours > 0)) throw new Error('gekko:maxHours must be positive');
   return cfg;
 }
 
@@ -85,7 +82,6 @@ function read(app: App): PocConfig {
     instanceType: get('instanceType', 't3a.small'),
     spot: get('spot', 'true') !== 'false',
     idleTimeoutMinutes: Number(get('idleTimeoutMinutes', '30')),
-    maxHours: Number(get('maxHours', '10')),
     probe: get('probe', 'false') === 'true',
     domain: get('domain', 'gekko18.mahitotsu.com'),
     hostedZone: get('hostedZone', 'mahitotsu.com'),
