@@ -10,6 +10,10 @@ export interface PocConfig {
   readonly inferenceConnector: string;
   readonly primaryModel: string;
   readonly fallbackModel: string;
+  /** Codex のモデル。モデル名に gpt- を含む要求を、すべてこのモデルに送る。空なら Codex 用の経路を作らない。 */
+  readonly codexModel: string;
+  /** Codex 用のターゲットの inference コネクター。gpt-oss の Responses API は、東京では bedrock-mantle にある。 */
+  readonly codexConnector: string;
   /** C10 用。この sub の推論を 0 件に絞る。空なら絞らない。 */
   readonly blockedSub: string;
   /** C7 用。主のモデルの最初のバイトまでの上限（ミリ秒、50 以上）。0 なら上限を設けない。 */
@@ -67,6 +71,8 @@ function read(app: App): PocConfig {
     inferenceConnector: get('inferenceConnector', 'bedrock-runtime'),
     primaryModel: get('primaryModel'),
     fallbackModel: get('fallbackModel'),
+    codexModel: get('codexModel'),
+    codexConnector: get('codexConnector', 'bedrock-mantle'),
     blockedSub: get('blockedSub'),
     primaryFirstByteTimeoutMs: Number(get('primaryFirstByteTimeoutMs', '0')),
     githubProvider: get('githubProvider'),

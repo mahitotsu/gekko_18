@@ -70,6 +70,7 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 2. 同じブラウザで B の `SiteUrl` を開くと、「この VM の所有者ではありません。」と出る（C19）。
 3. code-server の端末で `claude` を実行すると、Claude Code が起動し、質問に 1 回答える（C2）。
 4. Claude Code の `/mcp` で、`gekko` のツールに `aws___aws___list_regions` と `github___get_me` などが出る。
+5. 端末で `codex` を実行すると、サインインを求められずに Codex が起動し、質問に 1 回答える。拡張機能の Codex も同じである（D20）。
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
@@ -134,7 +135,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
   - 書き込むツールを許すリポジトリは、`gekko:githubRepos` に `owner/repo` で並べる。大文字と小文字も区別する（C52）。空なら、書き込むツールは使えない。
   - 使う GitHub のツールは `gekko:githubTools` で選ぶ。ツールを足すときは、`gateway-stack.ts` の `githubSchemas` に引数を書く。
   - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ。Administration は与えない）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
-- **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
+- **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code と Codex のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
 - **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
 
 ### 6-1. GitHub の OAuth アプリは 1 度だけ作り、検証の間ずっと使う
@@ -163,6 +164,9 @@ OAuth アプリと credential provider は、スタックの外に置く。`cdk 
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は `aws-mcp` で通った（C39）。文書には書かれていない。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直す。
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`gateway-stack.ts` の `PortalCallback2`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは、カスタムリソースの ID を変えてデプロイし、作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
+- **GPT-6 などの新しいモデルを呼べない:** 契約（`create-foundation-model-agreement`）が成立していても、「not available for this account」と返ることがある。アカウント単位の制限で、IAM では外せない。AWS Sales か AWS Support に申請する。GPT-6 Luna は、2026-12-23 に契約したが、この制限で呼べなかった。
+- **Codex のモデルを替える:** `cdk.json` の `gekko:codexModel` と `gekko:codexConnector`、`vm/codex/` の `models.json` と `managed_config.toml` をそろえて替える。トークンプロキシの書き換え（`_adapt_responses`）が要るかも確かめる。`gekko:codexModel` を空にすると、Gateway に Codex の経路を作らない。
+- **ソフトの版を上げる:** `scripts/stage-artifacts.sh` の版（Codex は SHA-256 も）を替えて実行し、パイプラインを動かす。AMI の作成が「Copilot のセットアップのコマンドが見つからない」で失敗したら、`vm/code-server/disable-copilot-setup.py` の型を新しい版に合わせる。Codex を上げたら、`python3 -m unittest discover -s tests` のほかに、D20 と D22 を試す。
 - **VM が起動しない:** `/imagebuilder/gekko18/vm-ami` がないと、起動テンプレートが AMI を決められない。パイプラインを動かすか、`-c gekko:vmImage=plain` で Amazon Linux 2023 のまま起動する（起動処理が `bake.sh` も動かすので遅い）。ソフトの版を上げたときも、パイプラインを動かす。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **起動テンプレートを変えた:** 動いている VM と中継は、そのまま古い版で動く。新しい版は、次に起動したものから使われる。今の VM を替えるときは、VM を終了して `SiteUrl` を開き直す。

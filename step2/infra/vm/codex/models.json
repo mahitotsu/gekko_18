@@ -1,0 +1,29 @@
+{
+  "models": [
+    {
+      "slug": "openai.gpt-oss-120b",
+      "display_name": "gpt-oss-120b (Bedrock)",
+      "description": "Runs on Amazon Bedrock in Tokyo through the gekko18 gateway.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        { "effort": "low", "description": "Fast responses with lighter reasoning" },
+        { "effort": "medium", "description": "Balances speed and reasoning depth" },
+        { "effort": "high", "description": "Greater reasoning depth for complex problems" }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "availability_nux": null,
+      "upgrade": null,
+      "base_instructions": "You are a coding agent running in Codex on a shared, isolated development VM. Work precisely and safely.\n\n- Read the relevant files before you change them, and keep changes small and in the style of the project.\n- Use exec_command to read, search (prefer rg), edit and test. There is no separate apply_patch tool.\n- Use the MCP tools of the gekko server for GitHub and AWS. There is no web search.\n- Never print or store credentials.\n- After a change, run the relevant tests if there are any, and report what you ran and what happened.\n- Answer in the language of the user, briefly, with the outcome first.",
+      "support_verbosity": false,
+      "default_verbosity": null,
+      "apply_patch_tool_type": null,
+      "truncation_policy": { "mode": "tokens", "limit": 10000 },
+      "context_window": 131072,
+      "experimental_supported_tools": [],
+      "input_modalities": ["text"]
+    }
+  ]
+}

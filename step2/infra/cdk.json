@@ -6,6 +6,8 @@
     "gekko:inferenceConnector": "bedrock-runtime",
     "gekko:primaryModel": "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
     "gekko:fallbackModel": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "gekko:codexModel": "openai.gpt-oss-120b",
+    "gekko:codexConnector": "bedrock-mantle",
     "gekko:blockedSub": "",
     "gekko:githubProvider": "gekko18-github",
     "gekko:githubTools": "get_me,create_pull_request",

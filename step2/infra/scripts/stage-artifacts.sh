@@ -13,6 +13,8 @@ DOCKER_VERSION=29.10.2
 CWAGENT_VERSION=1.300075.0b2061   # OTLP の受信には 1.300070.0 以上が要る
 CWAGENT_KEY=937616F3450B7D806CBD9725D58167303B789C72   # AWS の文書にある公開鍵の指紋
 CLAUDE_CODE_VERSION=2.1.351   # CLI と VS Code の拡張機能で同じ版にそろえる
+CODEX_EXT_VERSION=26.51215.61830   # Codex の拡張機能。CLI（0.179.0）も同梱のものを使う
+CODEX_EXT_SHA256=78068469ef6fb5b78a53064be3c2ee2165e6b6586be74db57bac145f98811a49
 
 OUT=$PWD/.staging
 rm -rf "$OUT" && mkdir -p "$OUT/work"
@@ -47,6 +49,11 @@ echo "Claude Code for VS Code $CLAUDE_CODE_VERSION（linux-x64）"
 curl -fsSL -o "$OUT/claude-code.vsix" \
   "https://open-vsx.org/api/Anthropic/claude-code/linux-x64/$CLAUDE_CODE_VERSION/file/Anthropic.claude-code-$CLAUDE_CODE_VERSION@linux-x64.vsix"
 unzip -p "$OUT/claude-code.vsix" extension/package.json | grep -q "\"version\": \"$CLAUDE_CODE_VERSION\""
+
+echo "Codex の拡張機能 $CODEX_EXT_VERSION（linux-x64、sha256 を確かめる）"
+curl -fsSL -o "$OUT/codex.vsix" \
+  "https://open-vsx.org/api/openai/chatgpt/linux-x64/$CODEX_EXT_VERSION/file/openai.chatgpt-$CODEX_EXT_VERSION@linux-x64.vsix"
+echo "$CODEX_EXT_SHA256  $OUT/codex.vsix" | sha256sum -c -
 
 if [ -n "${TEST_IMAGE:-}" ]; then
   echo "試験用のイメージ $TEST_IMAGE"

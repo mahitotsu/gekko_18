@@ -80,9 +80,16 @@ export class NetworkStack extends Stack {
       ],
     });
     const all = new r53r.CfnFirewallDomainList(this, 'AllDomains', { name: `${cfg.prefix}-all`, domains: ['*'] });
+    // GitHub Copilot の宛先。*.githubusercontent.com を許可しているので、許可より先に拒否する。
+    // GitHub の MCP サーバー（api.githubcopilot.com）は Gateway が AWS の側から呼ぶので、ここでは要らない
+    const copilot = new r53r.CfnFirewallDomainList(this, 'CopilotDomains', {
+      name: `${cfg.prefix}-copilot`,
+      domains: ['githubcopilot.com', '*.githubcopilot.com', 'copilot-proxy.githubusercontent.com', 'copilot-telemetry.githubusercontent.com'],
+    });
     const ruleGroup = new r53r.CfnFirewallRuleGroup(this, 'DnsRules', {
       name: `${cfg.prefix}-dns`,
       firewallRules: [
+        { firewallDomainListId: copilot.attrId, priority: 50, action: 'BLOCK', blockResponse: 'NXDOMAIN' },
         // 許可したドメインが CNAME で指す先（CDN など）も通す。既定では CNAME の先も許可リストと照らし、
         // auth.docker.io（→ *.cdn.cloudflare.net）のように、許可したドメインでも引けなくなる
         { firewallDomainListId: allow.attrId, priority: 100, action: 'ALLOW', firewallDomainRedirectionAction: 'TRUST_REDIRECTION_DOMAIN' },

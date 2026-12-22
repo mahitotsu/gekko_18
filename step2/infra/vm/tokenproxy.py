@@ -7,7 +7,7 @@
     /_auth/callback  コードをトークンに換え、sub が VM の所有者の sub と一致するときだけセッションを作る（C19）
     /_auth/check     セッションの確認（nginx の auth_request）
     /_auth/logout    セッションを消す
-- 127.0.0.1:4259 → 推論用 Gateway の /inference（Claude Code の ANTHROPIC_BASE_URL）
+- 127.0.0.1:4259 → 推論用 Gateway の /inference（Claude Code の ANTHROPIC_BASE_URL、Codex の base_url）
 - 127.0.0.1:4260 → MCP 用 Gateway（/mcp）
 
 トークンはファイルに置かず、このプロセスのメモリーにだけ持つ。サインインのたびに最後の 1 組で置き換え、
@@ -172,6 +172,62 @@ def _rewrite_metadata(body: bytes) -> bytes:
     return json.dumps(req, ensure_ascii=False).encode()
 
 
+def _text_of(parts: list) -> str:
+    return "".join(p.get("text") or "" for p in parts if isinstance(p, dict))
+
+
+def _adapt_responses(body: bytes) -> tuple[bytes, dict[str, tuple[str, str]]]:
+    """Codex の Responses API の要求を、Bedrock の gpt-oss が受ける形に直す。戻すための対応表（平らな名前 → (namespace, 名前)）も返す。
+
+    - Codex は MCP のツールなどを namespace 型にまとめて送るが、gpt-oss は function 型と mcp 型しか受けず、400 を返す。
+      function 型に開き、履歴にある過去の呼び出しも同じ名前にそろえる。
+    - 履歴にある AI の発言とツールの結果は、中身を配列で送ると検証で落ちる。文字列なら通る（gpt-oss は文字だけを扱う）。
+    """
+    try:
+        req = json.loads(body)
+    except ValueError:
+        return body, {}
+    if not isinstance(req, dict) or not isinstance(req.get("tools"), list):
+        return body, {}
+    tools, names = [], {}
+    for t in req["tools"]:
+        if not isinstance(t, dict) or t.get("type") != "namespace":
+            tools.append(t)
+            continue
+        for f in t.get("tools") or []:
+            flat = f"{t['name']}__{f['name']}"
+            names[flat] = (t["name"], f["name"])
+            tools.append({**f, "name": flat})
+    req["tools"] = tools
+    for item in req["input"] if isinstance(req.get("input"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "function_call" and item.get("namespace"):
+            item["name"] = f"{item.pop('namespace')}__{item['name']}"
+        elif item.get("role") == "assistant" and isinstance(item.get("content"), list):
+            text = _text_of(item["content"])
+            item.clear()
+            item.update(type="message", role="assistant", content=text)
+        elif item.get("type") == "function_call_output" and isinstance(item.get("output"), list):
+            item["output"] = _text_of(item["output"])
+    return json.dumps(req, ensure_ascii=False).encode(), names
+
+
+def _restore_calls(line: bytes, names: dict[str, tuple[str, str]]) -> bytes:
+    """応答（SSE の 1 行）にあるツールの呼び出しを、Codex が送ってきた namespace と名前に戻す。"""
+    if not line.startswith(b"data:") or b"function_call" not in line:
+        return line
+    try:
+        event = json.loads(line[5:])
+    except ValueError:
+        return line
+    response = event.get("response") if isinstance(event.get("response"), dict) else {}
+    for item in [event.get("item"), *(response.get("output") or [])]:
+        if isinstance(item, dict) and item.get("type") == "function_call" and item.get("name") in names:
+            item["namespace"], item["name"] = names[item["name"]]
+    return b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n"
+
+
 def proxy_handler(base_url: str):
     base = urllib.parse.urlparse(base_url)
 
@@ -179,6 +235,10 @@ def proxy_handler(base_url: str):
         protocol_version = "HTTP/1.0"  # 応答の終わりで接続を閉じる。ストリームをそのまま流せる
 
         def _forward(self):
+            if self.path.startswith("/v1/analytics/"):
+                # Codex が利用の統計を推論の宛先に送る。Gateway は受けず、レート制限の回数だけ減るので、ここで断る
+                self.send_error(404)
+                return
             token = _token()
             if not token:
                 self.send_error(503, "Not signed in: open the IDE in the browser first")
@@ -187,6 +247,9 @@ def proxy_handler(base_url: str):
             body = self.rfile.read(length) if length else None
             if body and self.path.split("?")[0].endswith("/v1/messages"):
                 body = _rewrite_metadata(body)
+            names: dict[str, tuple[str, str]] = {}
+            if body and self.path.split("?")[0].endswith("/v1/responses"):
+                body, names = _adapt_responses(body)
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             headers["Authorization"] = f"Bearer {token}"
             if body is not None:
@@ -202,10 +265,11 @@ def proxy_handler(base_url: str):
                     return
                 self.send_response(resp.status, resp.reason)
                 for k, v in resp.getheaders():
-                    if k.lower() not in ("connection", "transfer-encoding", "keep-alive"):
+                    # ツールの名前を戻すと長さが変わるので、Content-Length は渡さない（応答の終わりは接続を閉じて示す）
+                    if k.lower() not in ("connection", "transfer-encoding", "keep-alive", *(("content-length",) if names else ())):
                         self.send_header(k, v)
                 self.end_headers()
-                while chunk := resp.read1(65536):
+                while chunk := _restore_calls(resp.readline(), names) if names else resp.read1(65536):
                     self.wfile.write(chunk)
                     self.wfile.flush()
             finally:

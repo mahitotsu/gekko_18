@@ -47,6 +47,14 @@ export class GatewayStack extends Stack {
       actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
       resources: ['arn:aws:bedrock:*::foundation-model/*', `arn:aws:bedrock:*:${this.account}:inference-profile/*`],
     }));
+    if (cfg.codexModel) {
+      // Codex の推論（bedrock-mantle）。モデルの一覧（Get/List）は、ターゲットの作成時に使う
+      role.addToPolicy(new iam.PolicyStatement({
+        sid: 'InvokeBedrockMantle',
+        actions: ['bedrock-mantle:CreateInference', 'bedrock-mantle:Get*', 'bedrock-mantle:List*'],
+        resources: [`arn:aws:bedrock-mantle:${this.region}:${this.account}:project/*`],
+      }));
+    }
     // inference target は、作成時に提供者のモデルを一覧する（失敗するとターゲットが FAILED になる）
     role.addToPolicy(new iam.PolicyStatement({
       sid: 'DiscoverBedrockModels',
@@ -152,18 +160,30 @@ export class GatewayStack extends Stack {
       authorizerConfiguration: authorizer,
       exceptionLevel: 'DEBUG',
     });
-    const inferenceTarget = (name: string) => new agentcore.CfnGatewayTarget(this, name, {
+    const inferenceTarget = (name: string, connectorId = cfg.inferenceConnector) => new agentcore.CfnGatewayTarget(this, name, {
       gatewayIdentifier: inference.attrGatewayIdentifier,
       name,
-      targetConfiguration: { inference: { connector: { source: { connectorId: cfg.inferenceConnector } } } },
+      targetConfiguration: { inference: { connector: { source: { connectorId } } } },
       credentialProviderConfigurations: [{ credentialProviderType: 'GATEWAY_IAM_ROLE' }],
     });
     const primary = inferenceTarget('bedrock-primary');
     const fallback = inferenceTarget('bedrock-fallback');
-    // どのモデル名で来ても主のモデルに送り、失敗したら予備のモデル（別の推論プロファイル）に切り替える（C7）
+    if (cfg.codexModel) {
+      // Codex: モデル名に gpt- を含む要求は、決めた 1 つのモデルに送る。予備は置かない
+      const codex = inferenceTarget('bedrock-openai', cfg.codexConnector);
+      codex.node.addDependency(role); // 作成時にモデルを一覧するので、上の権限が付いた後に作る
+      new agentcore.CfnGatewayRule(this, 'CodexRule', {
+        gatewayIdentifier: inference.attrGatewayIdentifier,
+        priority: 100,
+        description: 'Route every GPT request (Codex) to the one allowed OpenAI model',
+        conditions: [{ matchModels: { anyOf: [{ value: '*gpt-*' }] } }],
+        actions: [{ routeToTarget: { staticRoute: { targetName: 'bedrock-openai', model: cfg.codexModel } } }],
+      }).addResourceDependency(codex);
+    }
+    // それ以外は、どのモデル名で来ても主のモデルに送り、失敗したら予備のモデル（別の推論プロファイル）に切り替える（C7）
     const rule = new agentcore.CfnGatewayRule(this, 'FallbackRule', {
       gatewayIdentifier: inference.attrGatewayIdentifier,
-      priority: 1,
+      priority: 1000,
       description: 'Route every request to the primary model and fall back to the secondary',
       actions: [{ routeToTarget: { staticRoute: {
         targetName: 'bedrock-primary', model: cfg.primaryModel,
@@ -216,7 +236,9 @@ export class GatewayStack extends Stack {
       authorizerConfiguration: authorizer,
       exceptionLevel: 'DEBUG',
       // 3LO の同意の URL は、URL elicitation（MCP 2025-11-25 から）で返る。既定は 2025-03-26 だけで、同意を始められない（C36）
-      protocolConfiguration: { mcp: { supportedVersions: ['2025-03-26', '2025-06-18', '2025-11-25'] } },
+      // 3LO（GitHub）は 2025-11-25 から。古い版も受けると、Codex（2025-06-18 を求める）とはその版で話が決まり、承認済みでも
+      // 断られる。新しい版だけにすると、Gateway が 2025-11-25 を答え、クライアントが合わせる
+      protocolConfiguration: { mcp: { supportedVersions: ['2025-11-25'] } },
       policyEngineConfiguration: { arn: engine.attrPolicyEngineArn, mode: 'ENFORCE' },
     });
     // Gateway は作成時にロールの権限（GetPolicyEngine など）を確かめる。

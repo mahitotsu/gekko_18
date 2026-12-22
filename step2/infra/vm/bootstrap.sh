@@ -49,16 +49,17 @@ ts efs
 install -d -o dev -g dev /home/dev/.local /home/dev/.local/share /home/dev/.local/share/code-server /home/dev/.local/share/code-server/Machine
 install -o dev -g dev -m 644 $VM/code-server/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
 
-# ---- 管理者の持ち物（C23）: Claude Code の接続先、Git フックの置き場所
-install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code
+# ---- 管理者の持ち物（C23）: Claude Code と Codex の接続先、Git フックの置き場所
+install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code /etc/codex
 install -m 644 $VM/claude/managed-mcp.json /etc/claude-code/
+install -m 644 $VM/codex/managed_config.toml $VM/codex/requirements.toml $VM/codex/models.json /etc/codex/
 # 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
-python3 - "$GEKKO_USER" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
+OTEL_ATTRS="user.id=$GEKKO_USER,user.email=$GEKKO_USER@example.com,team.id=gekko18,department=poc,environment=poc"
+python3 - "$OTEL_ATTRS" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
 import json, sys
-user, path = sys.argv[1:]
+attrs, path = sys.argv[1:]
 s = json.load(open(path))
-s["env"]["OTEL_RESOURCE_ATTRIBUTES"] = (
-    f"user.id={user},user.email={user}@example.com,team.id=gekko18,department=poc,environment=poc")
+s["env"]["OTEL_RESOURCE_ATTRIBUTES"] = attrs
 print(json.dumps(s, indent=2))
 PY
 chmod 644 /etc/claude-code/managed-settings.json
@@ -87,12 +88,14 @@ install -m 644 $VM/nginx.conf /etc/nginx/nginx.conf
 install -m 644 $VM/systemd/*.service /etc/systemd/system/
 # ブラウザの接続が切れてから、この秒数で code-server が終了し、VM も終了する（設計書 4-3）
 echo "CODE_SERVER_IDLE_TIMEOUT_SECONDS=$(c idle_timeout_seconds)" > /etc/gekko/code-server.env
+# Codex に渡す開発者の属性。この版の Codex は設定ファイルで受け付けないので、環境変数で渡す
+echo "OTEL_RESOURCE_ATTRIBUTES=$OTEL_ATTRS" >> /etc/gekko/code-server.env
 chmod 644 /etc/gekko/code-server.env
 systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 ts services
 
-# ---- CloudWatch agent: Claude Code の OTel のメトリクスを 127.0.0.1:4318 で受け、インスタンスロールで署名して送る（C48）
+# ---- CloudWatch agent: Claude Code と Codex の OTel のメトリクスを 127.0.0.1:4318 で受け、インスタンスロールで署名して送る（C48）
 # 可視化だけに使うので、失敗しても起動処理は続ける
 if [ -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]; then
   /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:$VM/cloudwatch-agent.json \
