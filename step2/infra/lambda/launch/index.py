@@ -354,7 +354,10 @@ def _landing(event: dict, path: str, headers: dict, query: dict) -> dict:
         found = _find(user)
         usable = _usable(found)
         state = usable[0]["State"]["Name"] if usable else (found[0]["State"]["Name"] if found else "none")
-        return _resp(200, json.dumps({"user": user, "status": state, "url": f"https://{user}.{DOMAIN}/"}), "application/json")
+        # 外部サービス（GitHub）の承認は Consent portal が受ける。使わない構成では null になる
+        consent = _param(f"{PARAM_PREFIX}/_landing/consent-url")
+        body = {"user": user, "status": state, "url": f"https://{user}.{DOMAIN}/", "consent_url": consent}
+        return _resp(200, json.dumps(body), "application/json")
     if path == "/api/env/stop" and method == "POST":
         if not same_origin(headers):
             print({"denied": "landing stop: origin", "user": user, "origin": headers.get("origin")}, flush=True)

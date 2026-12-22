@@ -18,7 +18,6 @@ export interface IdentityStackProps extends StackProps {
 /**
  * Cognito のユーザープール（Essentials）。PoC では MFA を付けない（トークンが出ることを確かめる段階のため）。
  * - リソースサーバー gateway（スコープ invoke）: Gateway を呼ぶトークンに要る。Gateway の受け入れ条件。
- * - リソースサーバー whoami（スコープ read）: 検証用 MCP サーバー宛て。OBO の交換で求める。
  * 開発者の web クライアントは、CloudFront の URL が要るので devenv スタックで作る。
  * VM の管理のうち、終了時の失効（EC2 の terminated のイベントで AdminUserGlobalSignOut）もここに置く（設計書 5 章）。
  */
@@ -27,9 +26,7 @@ export class IdentityStack extends Stack {
   readonly domainUrl: string;
   readonly discoveryUrl: string;
   readonly gatewayScope: string;
-  readonly whoamiScope: string;
   readonly gatewayResource: cognito.UserPoolResourceServer;
-  readonly whoamiResource: cognito.UserPoolResourceServer;
 
   constructor(scope: Construct, id: string, props: IdentityStackProps) {
     super(scope, id, props);
@@ -52,12 +49,7 @@ export class IdentityStack extends Stack {
 
     const invoke = new cognito.ResourceServerScope({ scopeName: 'invoke', scopeDescription: 'Call the AgentCore gateways' });
     this.gatewayResource = this.userPool.addResourceServer('GatewayRs', { identifier: 'gateway', scopes: [invoke] });
-    const read = new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Call the whoami MCP server' });
-    this.whoamiResource = this.userPool.addResourceServer('WhoamiRs', { identifier: cfg.oboAudience, scopes: [read] });
     this.gatewayScope = 'gateway/invoke';
-    this.whoamiScope = `${cfg.oboAudience}/read`;
-
-    // OBO と M2M のクライアントは Gateway スタックで作る。ここで作ると、シークレットがスタック間の Export に平文で出る
 
     // ---------------- VM の管理: 終了時の失効（設計書 5 章、C37） ----------------
     // 権限はこの Lambda だけに与え、VM のインスタンスロールには与えない

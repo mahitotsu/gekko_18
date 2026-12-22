@@ -89,7 +89,6 @@ export class DevEnvStack extends Stack {
     // 開発者の web クライアント。トークンプロキシが、サインイン（認可コードと PKCE）と取り直し（リフレッシュ）に使う。
     // 公開クライアントにして、秘密を持たない。秘密は VM に置くしかなく、AI もインスタンスロールで読めたので、守りにならなかった（設計書 4-3）
     const gatewayInvoke = new cognito.ResourceServerScope({ scopeName: 'invoke', scopeDescription: '' });
-    const whoamiRead = new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: '' });
     const client = new cognito.UserPoolClient(this, 'WebClient', {
       userPool: identity.userPool,
       userPoolClientName: `web-${user}`,
@@ -100,7 +99,6 @@ export class DevEnvStack extends Stack {
         scopes: [
           cognito.OAuthScope.OPENID,
           cognito.OAuthScope.resourceServer(identity.gatewayResource, gatewayInvoke),
-          cognito.OAuthScope.resourceServer(identity.whoamiResource, whoamiRead),
         ],
         // VM のトークンプロキシと、起動の Lambda（VM がないときのサインイン）の 2 つ
         callbackUrls: [`${siteUrl}/_auth/callback`, `${siteUrl}/_launch/callback`],
@@ -124,7 +122,7 @@ export class DevEnvStack extends Stack {
         client_id: client.userPoolClientId,
         cognito_domain: identity.domainUrl,
         user_pool_id: identity.userPool.userPoolId,
-        scopes: `openid ${identity.gatewayScope} ${identity.whoamiScope}`,
+        scopes: `openid ${identity.gatewayScope}`,
         efs_id: network.fileSystem.fileSystemId,
         efs_ap_id: base.accessPoint.accessPointId,
         idle_timeout_seconds: cfg.idleTimeoutMinutes * 60,

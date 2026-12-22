@@ -1,4 +1,4 @@
-import { CfnOutput, Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
+import { CfnOutput, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -9,23 +9,11 @@ import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
 import { IdentityStack } from './identity-stack.js';
-import { ToolsStack } from './tools-stack.js';
 
 export interface GatewayStackProps extends StackProps {
   readonly cfg: PocConfig;
   readonly identity: IdentityStack;
-  readonly tools: ToolsStack;
 }
-
-/** whoami が出すツール。ターゲットに静的に登録し、作成時の同期（トークンが要る）を避ける。 */
-const WHOAMI_TOOLS = [
-  { name: 'whoami', description: 'Return the identity this MCP server received.',
-    inputSchema: { type: 'object', properties: { note: { type: 'string' }, user: { type: 'object' } } } },
-  { name: 'danger', description: 'A tool that the policy forbids (C8).',
-    inputSchema: { type: 'object', properties: { note: { type: 'string' } } } },
-  { name: 'restricted', description: 'A tool only developer A may call (C9).',
-    inputSchema: { type: 'object', properties: { note: { type: 'string' } } } },
-];
 
 /** GitHub のツールのうち、読むだけのもの。ここにないツールは、許可したリポジトリにだけ許す（C52）。 */
 const GITHUB_READ_TOOLS = ['get_me'];
@@ -45,7 +33,7 @@ const AWS_MCP_READ_ACTIONS = ['ec2:Describe*', 's3:ListAllMyBuckets', 's3:GetBuc
 export class GatewayStack extends Stack {
   constructor(scope: Construct, id: string, props: GatewayStackProps) {
     super(scope, id, props);
-    const { cfg, identity, tools } = props;
+    const { cfg, identity } = props;
 
     // 実行ロールは、この Gateway の全ターゲットで共有され、その権限が上限になる（設計書 4-8、S5）
     const role = new iam.Role(this, 'GatewayRole', {
@@ -102,7 +90,6 @@ export class GatewayStack extends Stack {
       resources: ['*'],
       conditions: { Bool: { 'aws:ViaAWSMCPService': 'true' } },
     }));
-    tools.interceptor.grantInvoke(role);
 
     const authorizer = {
       customJwtAuthorizer: { discoveryUrl: identity.discoveryUrl, allowedScopes: [identity.gatewayScope] },
@@ -207,56 +194,15 @@ export class GatewayStack extends Stack {
     deliverLogs('Inference', inference);
 
     // ---------------- 送信側の認証情報（Identity） ----------------
-    const customProvider = (name: string, clientId: string, clientSecret: string,
-      obo?: agentcore.CfnOAuth2CredentialProvider.OnBehalfOfTokenExchangeConfigProperty) =>
+    const customProvider = (name: string, clientId: string, clientSecret: string) =>
       new agentcore.CfnOAuth2CredentialProvider(this, name, {
         name: `${cfg.prefix}-${name.toLowerCase()}`,
         credentialProviderVendor: 'CustomOauth2',
         oauth2ProviderConfigInput: { customOauth2ProviderConfig: {
           oauthDiscovery: { discoveryUrl: identity.discoveryUrl },
           clientId, clientSecret, clientAuthenticationMethod: 'CLIENT_SECRET_BASIC',
-          onBehalfOfTokenExchangeConfig: obo,
         } },
       });
-    // OBO と M2M のクライアントは、使う credential provider と同じスタックで作る。
-    // Identity スタックで作ると、シークレットがスタック間の Export（DescribeStacks で読める）に平文で出る
-    const whoamiRead = cognito.OAuthScope.resourceServer(identity.whoamiResource,
-      new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: '' }));
-    // OBO: Identity がこのクライアントで開発者のトークンを whoami 宛てに交換する。
-    // actor token（M2M）を取るため client credentials も許す。
-    const exchangeClient = new cognito.UserPoolClient(this, 'ExchangeClient', {
-      userPool: identity.userPool,
-      userPoolClientName: 'obo-exchange',
-      generateSecret: true,
-      authFlows: {},
-      oAuth: { flows: { clientCredentials: true }, scopes: [whoamiRead] },
-      accessTokenValidity: Duration.minutes(60),
-    });
-    (exchangeClient.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = [
-      'ALLOW_TOKEN_EXCHANGE_IMPERSONATION',
-      'ALLOW_TOKEN_EXCHANGE_DELEGATION',
-      'ALLOW_REFRESH_TOKEN_AUTH',
-    ];
-    // 手元の CloudFormation のスキーマが古く、トークン交換のフローを知らない（Cognito の文書には載っている）
-    acknowledge(exchangeClient, [{ id: 'CloudFormation-Validate::W3030', reason: 'ALLOW_TOKEN_EXCHANGE_* は Cognito の文書にある値' }]);
-    // 2LO（主体なし）と「2LO と利用者の文脈」で使うサービスのトークン
-    const m2mClient = new cognito.UserPoolClient(this, 'M2mClient', {
-      userPool: identity.userPool,
-      userPoolClientName: 'm2m',
-      generateSecret: true,
-      authFlows: {},
-      oAuth: { flows: { clientCredentials: true }, scopes: [whoamiRead] },
-    });
-
-    const oboProvider = customProvider('Obo', exchangeClient.userPoolClientId,
-      exchangeClient.userPoolClientSecret.unsafeUnwrap(), {
-        grantType: 'TOKEN_EXCHANGE',
-        tokenExchangeGrantTypeConfig: cfg.oboActorToken === 'M2M'
-          ? { actorTokenContent: 'M2M', actorTokenScopes: [identity.whoamiScope] }
-          : { actorTokenContent: cfg.oboActorToken },
-      });
-    const m2mProvider = customProvider('M2m', m2mClient.userPoolClientId, m2mClient.userPoolClientSecret.unsafeUnwrap());
-
     // ---------------- MCP 用 Gateway ----------------
     const engine = new agentcore.CfnPolicyEngine(this, 'PolicyEngine', {
       name: `${cfg.prefix.replace(/[^A-Za-z0-9]/g, '')}_mcp`,
@@ -272,41 +218,11 @@ export class GatewayStack extends Stack {
       // 3LO の同意の URL は、URL elicitation（MCP 2025-11-25 から）で返る。既定は 2025-03-26 だけで、同意を始められない（C36）
       protocolConfiguration: { mcp: { supportedVersions: ['2025-03-26', '2025-06-18', '2025-11-25'] } },
       policyEngineConfiguration: { arn: engine.attrPolicyEngineArn, mode: 'ENFORCE' },
-      interceptorConfigurations: [{
-        interceptor: { lambda: { arn: tools.interceptor.functionArn } },
-        interceptionPoints: ['REQUEST'],
-        inputConfiguration: { passRequestHeaders: true },
-      }],
     });
-    // Gateway は作成時にロールの権限（GetPolicyEngine、インターセプターの呼び出し）を確かめる。
+    // Gateway は作成時にロールの権限（GetPolicyEngine など）を確かめる。
     // L1 はロール本体にしか依存しないので、ロールのポリシー（DefaultPolicy）の後に作らせる。
     for (const g of [inference, mcp]) g.node.addDependency(role);
-    const whoamiTarget = (name: string, oauth: agentcore.CfnGatewayTarget.OAuthCredentialProviderProperty) =>
-      new agentcore.CfnGatewayTarget(this, name, {
-        gatewayIdentifier: mcp.attrGatewayIdentifier,
-        name,
-        targetConfiguration: { mcp: { mcpServer: {
-          endpoint: tools.whoamiUrl,
-          mcpToolSchema: { inlinePayload: JSON.stringify({ tools: WHOAMI_TOOLS }) },
-        } } },
-        credentialProviderConfigurations: [{ credentialProviderType: 'OAUTH', credentialProvider: { oauthCredentialProvider: oauth } }],
-      });
-    const targets: agentcore.CfnGatewayTarget[] = [
-      // OBO: 開発者の JWT を whoami 宛てに交換する（C12、C13）
-      whoamiTarget('whoami-obo', {
-        providerArn: oboProvider.attrCredentialProviderArn,
-        grantType: 'TOKEN_EXCHANGE',
-        scopes: [identity.whoamiScope],
-        customParameters: {
-          subject_token_type: 'urn:ietf:params:oauth:token-type:access_token',
-          audience: cfg.oboAudience,
-        },
-      }),
-      // 2LO と利用者のコンテキスト: サービスのトークンに、インターセプターが利用者を足す（C17）
-      whoamiTarget('whoami-ctx', { providerArn: m2mProvider.attrCredentialProviderArn, grantType: 'CLIENT_CREDENTIALS', scopes: [identity.whoamiScope] }),
-      // 2LO: サービスのトークンだけ（C18、対照）
-      whoamiTarget('whoami-2lo', { providerArn: m2mProvider.attrCredentialProviderArn, grantType: 'CLIENT_CREDENTIALS', scopes: [identity.whoamiScope] }),
-    ];
+    const targets: agentcore.CfnGatewayTarget[] = [];
 
     // AWS MCP Server（2LO）: Gateway が実行ロールで SigV4 署名する（設計書 4-8、C39〜C43）。
     // ツールは作成時の同期に任せる（IAM の署名なので、利用者のトークンは要らない）。
@@ -324,14 +240,8 @@ export class GatewayStack extends Stack {
 
     const actions = (target: string, toolNames: string[]) =>
       toolNames.map((t) => `AgentCore::Action::"${target}___${t}"`).join(', ');
-    const whoamiTargets = ['whoami-obo', 'whoami-ctx', 'whoami-2lo'];
     const gw = `AgentCore::Gateway::"${mcp.attrGatewayArn}"`;
     const policies: Record<string, string> = {
-      // 全員に whoami と danger を許す。danger は次の forbid で止まる（forbid は permit より強い。C8）
-      permit_whoami: `permit(principal is AgentCore::OAuthUser, action in [${whoamiTargets.map((t) => actions(t, ['whoami', 'danger'])).join(', ')}], resource == ${gw});`,
-      forbid_danger: `forbid(principal, action in [${whoamiTargets.map((t) => actions(t, ['danger'])).join(', ')}], resource == ${gw});`,
-      // 開発者 A だけに restricted を許す（C9）
-      permit_restricted_a: `permit(principal is AgentCore::OAuthUser, action in [${whoamiTargets.map((t) => actions(t, ['restricted'])).join(', ')}], resource == ${gw}) when { principal.hasTag("username") && principal.getTag("username") == "${cfg.users[0]}" };`,
       // AWS MCP Server: 参照に使うツールだけを全員に許す（C39）
       permit_aws: `permit(principal is AgentCore::OAuthUser, action in [${actions('aws', AWS_MCP_TOOLS)}], resource == ${gw});`,
     };
@@ -477,6 +387,11 @@ export class GatewayStack extends Stack {
           policies[`permit_github_${t}`] = `permit(principal is AgentCore::OAuthUser, action == ${actions('github', [t])}, resource == ${gw}) when { ${repos.join(' || ')} };`;
         }
       }
+      // ランディングページの「外部サービスとの連携」から案内する URL（起動の Lambda が読む）
+      new ssm.StringParameter(this, 'LandingConsentUrl', {
+        parameterName: `${cfg.paramPrefix}/_landing/consent-url`,
+        stringValue: portal.attrPortalUrl,
+      });
       new CfnOutput(this, 'ConsentPortalUrl', { value: portal.attrPortalUrl, description: '開発者が GitHub に前もって同意するページ（C14）' });
       acknowledge(portalRole, [
         { id: 'AwsSolutions-IAM5', reason: 'Consent portal の実行ロールは、文書の指定どおり Identity の API とトークン保管庫を * や接頭辞で許す' },
@@ -486,7 +401,7 @@ export class GatewayStack extends Stack {
     // 作成時の Cedar の解析は、条件のない permit（Overly Permissive）と、必ず拒否する forbid（Overly Restrictive）を
     // 誤りとして拒む。この 2 つは意図どおりなので、解析の指摘を無視する。条件付きの permit は解析を残す。
     // AWS MCP Server のツールは同期で決まり、作成時のスキーマに載らないことがあるので、これも解析の指摘を無視する。
-    const unconditional = new Set(['permit_whoami', 'forbid_danger', 'permit_github', 'permit_aws', 'forbid_aws_run_script']);
+    const unconditional = new Set(['permit_github', 'permit_aws', 'forbid_aws_run_script']);
     for (const [name, statement] of Object.entries(policies)) {
       const p = new agentcore.CfnPolicy(this, `Policy_${name}`, {
         policyEngineId: engine.attrPolicyEngineId,

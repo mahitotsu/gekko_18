@@ -73,7 +73,6 @@ export class NetworkStack extends Stack {
         'amazonaws.com', '*.amazonaws.com', '*.compute.internal',
         'amazoncognito.com', '*.amazoncognito.com', // サインインとトークンの取り直し
         'api.aws', '*.api.aws', // AWS の新しい形のエンドポイント
-        'on.aws', '*.on.aws', // Lambda の関数 URL（C35 で whoami を直接呼ぶ）
         'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
         'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
         'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）

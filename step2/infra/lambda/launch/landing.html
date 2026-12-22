@@ -23,10 +23,18 @@ button:disabled{opacity:.5;cursor:default}
   <h2>自分の環境</h2>
   <p id="state">状態を確かめています。</p>
   <div class="actions">
-    <a id="open" class="button primary" href="#">開く</a>
+    <a id="open" class="button primary" href="#" target="_blank" rel="noopener">開く</a>
     <button id="stop" type="button" disabled>終了する</button>
   </div>
-  <p class="muted">「開く」を押すと、VM がなければ起動します。数分かかります。使い終わったら、ブラウザのタブを閉じれば 30 分後に自動で終了します。</p>
+  <p class="muted">「開く」を押すと、新しいタブで開きます。VM がなければ起動し、1〜2 分かかります。使い終わったら「終了する」を押すか、開発環境のタブを閉じてください。閉じると、30 分後に自動で終了します。</p>
+</section>
+
+<section>
+  <h2>外部サービスとの連携</h2>
+  <p>AI があなたの権限で GitHub を使うには、先に承認が要ります。承認のページで接続すると、VM の Claude Code から GitHub のツールを使えます。</p>
+  <div class="actions"><a id="consent" class="button" target="_blank" rel="noopener" hidden>承認のページを開く</a></div>
+  <p id="no-consent" class="muted">準備中です。</p>
+  <p class="muted">承認のページは新しいタブで開きます。接続の状態も、そのページで確かめられます。</p>
 </section>
 
 <section>
@@ -52,6 +60,10 @@ async function refresh() {
   document.getElementById("state").textContent = `${env.user}: ${label[env.status] || env.status}`;
   document.getElementById("open").href = env.url;
   document.getElementById("stop").disabled = !(env.status === "running" || env.status === "pending");
+  const consent = document.getElementById("consent");
+  if (env.consent_url) consent.href = env.consent_url;
+  consent.hidden = !env.consent_url;
+  document.getElementById("no-consent").hidden = !!env.consent_url;
 }
 document.getElementById("stop").addEventListener("click", async () => {
   if (!confirm("VM を終了します。保存していない編集は失われます。よろしいですか。")) return;

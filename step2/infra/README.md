@@ -3,12 +3,12 @@
 **この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 2 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 2 の設計書](../docs/blueprint.md) と [段階 1 の設計書](../../step1/docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
-- **作るもの:** 8 種類のスタックで、VPC、VM の AMI、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM の起動テンプレートを作る。VM は、開発者が自分の URL を開くと起動の Lambda が起動する（[1. 構成](#1-スタックは-8-種類でdevenv-は開発者ごとに-1-つできる)）。
+- **作るもの:** 7 種類のスタックで、VPC、VM の AMI、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM の起動テンプレートを作る。VM は、開発者が自分の URL を開くと起動の Lambda が起動する（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。起動の Lambda は、利用者を作るときに記録した `sub` で所有者を照らす（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
 - **費用:** VM と中継は、使う間だけ動く。VM が 0 台なら、中継も 0 台になる。使わない間はスタックを残して 0 台で待ち、段階を終えるときに消す（[4. 費用](#4-時間で課金されるのは-vm中継公開-ipebs-でどれも使う間だけ動く)）。
 - **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にする（[5. 設計書から外した点](#5-設計書から外した点)）。
 
-## 1. スタックは 8 種類で、DevEnv は開発者ごとに 1 つできる
+## 1. スタックは 7 種類で、DevEnv は開発者ごとに 1 つできる
 デプロイの順は、表の上から下である（Front は Network の後、DevEnv より前ならよい）。入口のドメインは `cdk.json` の `gekko:domain` と `gekko:hostedZone` で、開発者の URL は `https://<利用者>.<domain>` になる。利用者の一覧は `cdk.json` の `gekko:users`（デフォルトは `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
 
 | スタック | 主な中身 |
@@ -18,8 +18,7 @@
 | Gekko18Cert | 入口の証明書 2 枚（開発者の `*.gekko18.mahitotsu.com` と、ランディングページの `gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
 | Gekko18Front | 全員に共通の入口と VM の管理。開発者の CloudFront（代替ドメイン `*.<domain>`）、ランディングページの CloudFront（`<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*` とランディングページ）、登録の Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、ランディングページのクライアントと設定、終了時の失効（EventBridge と Lambda） |
-| Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
-| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、リソースポリシー（自分の Cognito が発行し、scope `gateway/invoke` を持つトークンだけを受ける）、credential provider、Consent portal（GitHub を使うときだけ） |
+| Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、リソースポリシー（自分の Cognito が発行し、scope `gateway/invoke` を持つトークンだけを受ける）、credential provider、Consent portal（GitHub を使うときだけ） |
 | Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM の起動テンプレートとセキュリティグループ、利用者の web クライアント、VM と起動の Lambda が読む設定（SSM パラメーター）。EC2 は持たない |
 
 VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の `vm/` に上がる。VM は起動時に `vm/bootstrap.sh` を動かし、S3 の `artifacts/` からソフトを入れる。
@@ -29,7 +28,7 @@ VM の中のファイルは `vm/` にあり、Network のデプロイで S3 の 
 - Node.js 22 以上と npm、AWS CLI v2、Linux x86_64 の手元（Claude Code を、VM と同じ種類のバイナリで取るため）。
 - 東京リージョンへの管理者相当の認証情報。
 - Bedrock で、`cdk.json` の `gekko:primaryModel` と `gekko:fallbackModel` が呼べること（[7. つまずきやすい点](#7-つまずきやすい点)）。
-- GitHub（3LO）は、段階 2 の山 3 まで使わない。`cdk.json` の `gekko:githubProvider` は空にしてある。使うときは、credential provider を先に作ってから名前を入れる（[6. ケースを試すときの設定](#6-ケースを試すときの設定)）。
+- GitHub（3LO）の credential provider `gekko18-github`。`cdk.json` の `gekko:githubProvider` にこの名前を入れてあるので、デプロイの前に作る。GitHub を使わないときは、`gekko:githubProvider` を空にする（[6. ケースを試すときの設定](#6-ケースを試すときの設定)）。
 
 ```sh
 cd step2/infra
@@ -70,7 +69,7 @@ sudo -u dev curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:4259/v1/m
 1. A の `SiteUrl` を開き、dev-a でサインインすると、code-server が開く。
 2. 同じブラウザで B の `SiteUrl` を開くと、「この VM の所有者ではありません。」と出る（C19）。
 3. code-server の端末で `claude` を実行すると、Claude Code が起動し、質問に 1 回答える（C2）。
-4. Claude Code の `/mcp` で、`gekko` のツールに `whoami-obo___whoami` と `aws___aws___list_regions` などが出る。`whoami-obo___whoami` を呼ぶと、応答の `claims.sub` に dev-a の `sub` が入る（C12）。
+4. Claude Code の `/mcp` で、`gekko` のツールに `aws___aws___list_regions` と `github___get_me` などが出る。
 
 推論用 Gateway が受け付けるモデル ID は、VM の上で `curl -s localhost:4259/v1/models` を実行して確かめる。トークンプロキシが、Gateway の `/inference/v1/models` に中継する。一覧が返らないときは、ルールの `gekko:primaryModel` が使われる。
 
@@ -85,12 +84,12 @@ VM は、開発者が開いてから、code-server が止まって終了する�
 | 中継の EC2 t4g（スポット）、EBS 8 GB、公開 IP | 1 | 約 0.007 ドル |
 | 合計 | | 約 0.05 ドル |
 
-ほかに、AgentCore Identity が、credential provider ごとのシークレットを Secrets Manager に作る（4 個）。単価どおりなら 1 個あたり月 0.40 ドルだが、課金されるかは確かめていない。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM と中継が 0 台の間に残る費用は、これらと、S3 のソフト、ログで、月数ドル程度である（推定）。
+ほかに、AgentCore Identity が、credential provider ごとのシークレットを Secrets Manager に作る（2 個）。単価どおりなら 1 個あたり月 0.40 ドルだが、課金されるかは確かめていない。Cloud Map は、名前空間のホストゾーンが月 0.50 ドル、登録した VM が 1 台あたり月 0.10 ドルかかる。VM と中継が 0 台の間に残る費用は、これらと、S3 のソフト、ログで、月数ドル程度である（推定）。
 
 スタックは、段階を終えるときだけ消す。消すのは取り消せない操作なので、関係者に確かめてから行う。消すときは、次を実行する。S3、EFS、Cognito と、CDK が作ったロググループは、スタックと一緒に中身ごと消える。CloudFormation の管理外のものは、手で消す。
 - Lambda が作ったもの: 起動した VM、Cloud Map のサービス、中継の名前のレコード。`scripts/cleanup.sh` が消す。Cloud Map のサービスが残っていると、Front の削除が名前空間で止まる。
 - SSM のパラメーター: `create-test-users.sh` が書いた `owner-sub`。
-- GitHub の credential provider: `gekko18-github`。消すと、Client secret も消える。GitHub の OAuth アプリも、使わないなら GitHub で消す。
+- GitHub の credential provider（`gekko18-github`）と OAuth アプリ: この後の検証でも使うので、消さない。検証をすべて終えたら、`aws bedrock-agentcore-control delete-oauth2-credential-provider` と GitHub の画面で消す。
 - Lambda のロググループ: CDK の補助の Lambda などが自動で作る `/aws/lambda/Gekko18*`。保存期間がないので、消すまで残る。
 
 ```sh
@@ -99,7 +98,6 @@ npx cdk destroy --all
 for u in dev-a dev-b; do
   aws ssm delete-parameter --region ap-northeast-1 --name /gekko18/$u/owner-sub
 done
-aws bedrock-agentcore-control delete-oauth2-credential-provider --region ap-northeast-1 --name gekko18-github
 for g in $(aws logs describe-log-groups --region ap-northeast-1 --log-group-name-prefix /aws/lambda/Gekko18 \
     --query 'logGroups[].logGroupName' --output text); do
   aws logs delete-log-group --region ap-northeast-1 --log-group-name $g
@@ -131,14 +129,35 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 | 中継の試し | 試しの裏側を作る（`gekko:probe=true`。[中継の試しの結果](../docs/relay-probe-results.md)） |
 
 - **C47（VM の外から呼ぶ）:** 利用者の web クライアントの戻り先に `http://localhost:8765/callback` を一時的に足す。検証の担当者が、自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行し、表示された URL でサインインする。スクリプトは、トークンを表示せずに両方の Gateway を呼び、状態コードだけを出す。終わったら、戻り先を外す。
-- **GitHub（3LO）を使うとき:** GitHub の OAuth アプリを作る。AgentCore Identity のコンソールの Outbound Auth で、GitHub の OAuth client（credential provider）を作る。Client ID と Client secret は、そこで入れる。表示される callback URL を、OAuth アプリのコールバック URL に登録する。provider の名前を `gekko:githubProvider` に入れてデプロイすると、GitHub のターゲットと Consent portal ができる。CDK は provider を作らないので、Client secret はテンプレートにもデプロイにも出てこない。開発者は、出力 `ConsentPortalUrl` で前もって同意する（C14）。
-  - 組織がサードパーティのアクセスを制限しているか確かめる。制限しているときは、組織の Settings → Third-party Access → OAuth app policy で、OAuth アプリを承認する。承認がないと、組織のリポジトリへの操作は 403 になる。
+- **GitHub（3LO）を使うとき:** [6-1](#6-1-github-の-oauth-アプリは-1-度だけ作り検証の間ずっと使う) の手順で、OAuth アプリと credential provider を作る。`gekko:githubProvider` に provider の名前があると、デプロイで GitHub のターゲットと Consent portal ができる。開発者は、ランディングページの「外部サービスとの連携」からポータルを開き、前もって同意する（C14）。
   - PR の作成には、スコープ `repo` が要る（`gateway-stack.ts` で指定済み）。`repo` は非公開のリポジトリにも及ぶ。
   - 書き込むツールを許すリポジトリは、`gekko:githubRepos` に `owner/repo` で並べる。大文字と小文字も区別する（C52）。空なら、書き込むツールは使えない。
   - 使う GitHub のツールは `gekko:githubTools` で選ぶ。ツールを足すときは、`gateway-stack.ts` の `githubSchemas` に引数を書く。
   - 開発者は、git push 用の fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ。Administration は与えない）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない（C25）。
 - **利用の可視化（C48）:** VM の CloudWatch agent が、Claude Code のメトリクスを `127.0.0.1:4318` で受けて送る。CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。届かないときは、VM の `/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log` を見る。起動のときに出る `ec2:DescribeTags` の拒否は、権限を絞っているためで、害はない。
 - **記録から異常を拾う（C33）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。拒否の多発、DNS Firewall が止めた名前、名前を引いていない宛先が出る。Flow Logs は届くまで 10 分ほどかかる。
+
+### 6-1. GitHub の OAuth アプリは 1 度だけ作り、検証の間ずっと使う
+OAuth アプリと credential provider は、スタックの外に置く。`cdk destroy` でも消えないので、スタックを作り直しても同じものを使う。
+
+| 項目 | 値 |
+|---|---|
+| 持ち主 | 組織 `gekko-18-org`（個人の持ち物にしない） |
+| Application name | `gekko18-dev-env` |
+| Homepage URL | `https://gekko18.mahitotsu.com` |
+| Authorization callback URL | 初めは `https://gekko18.mahitotsu.com/`。手順 3 で置き換える |
+| Enable Device Flow | オフ |
+| Expire user access tokens | オン（既定のまま） |
+
+1. **OAuth アプリを作る:** 組織の Settings → Developer settings → OAuth Apps → New OAuth App で、表の値を入れて登録する。続けて Generate a new client secret を押す。secret は、このときしか表示されない。
+2. **credential provider を作る:** 東京リージョンの AgentCore のコンソールを開く。Identity の Outbound Auth に、GitHub の OAuth client を足す。名前は `gekko18-github` にし、Client ID と Client secret を入れる。
+3. **callback URL を置き換える:** 手順 2 で表示された `https://bedrock-agentcore.ap-northeast-1.amazonaws.com/identities/oauth2/callback/…` を、OAuth アプリの Authorization callback URL に入れて保存する。
+
+- **スコープ:** OAuth アプリには登録しない。`gateway-stack.ts` が `read:user` と `repo` を求め、開発者が同意の画面で認める。
+- **組織の承認:** 組織が持つアプリは、アクセスの制限を初めて有効にしたときに自動で許される。操作が 403 になるときは、組織の Settings → Third-party Access → OAuth app policy で承認する。
+- **トークンの期限:** 2027-01-05 から、新しく作る OAuth アプリは期限つきのトークンだけになる。今からオンにしておく。期限が切れると、AgentCore Identity がリフレッシュトークンで取り直す見込みである（推定）。取り直せないときは、ポータルで接続し直す。
+- **provider を作り直したとき:** callback URL は provider ごとに変わる。新しい URL を OAuth アプリに登録し直し、開発者はポータルで接続し直す。
+- **secret を替えるとき:** GitHub で新しい secret を作り、provider を更新してから、古い secret を消す。
 
 ## 7. つまずきやすい点
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は `aws-mcp` で通った（C39）。文書には書かれていない。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直す。

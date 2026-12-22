@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// PoC 環境のアプリ。スタックの順番は Network → Cert（us-east-1）→ Front、Identity → Tools → Gateway → DevEnv（利用者ごと）。
+// PoC 環境のアプリ。スタックの順番は Network → Cert（us-east-1）→ Front、Identity → Gateway → DevEnv（利用者ごと）。
 // 値は cdk.json の context（gekko:*）で変える。`-c gekko:xxx=...` で上書きできる。
 import { App, Tags, Validations } from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { NetworkStack } from '../lib/network-stack.js';
 import { IdentityStack } from '../lib/identity-stack.js';
-import { ToolsStack } from '../lib/tools-stack.js';
 import { GatewayStack } from '../lib/gateway-stack.js';
 import { DevEnvStack } from '../lib/devenv-stack.js';
 import { CertStack } from '../lib/cert-stack.js';
@@ -30,8 +29,7 @@ new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certi
 // 中継の試し（中継の ASG に、CloudFront から HTTPS と WebSocket で届くか）の裏側。-c gekko:probe=true で作る
 if (cfg.probe) new ProbeStack(app, 'Gekko18Probe', { env, cfg, network });
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });
-const tools = new ToolsStack(app, 'Gekko18Tools', { env, cfg, identity });
-const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity, tools });
+const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity });
 
 for (const user of cfg.users) {
   const dev = new DevEnvStack(app, `Gekko18Dev-${user}`, { env, cfg, user, network, identity });

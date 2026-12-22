@@ -10,10 +10,6 @@ export interface PocConfig {
   readonly inferenceConnector: string;
   readonly primaryModel: string;
   readonly fallbackModel: string;
-  /** OBO の actor token の中身（M2M か NONE）。 */
-  readonly oboActorToken: string;
-  /** OBO で求める aud。Cognito のリソースサーバーの識別子。 */
-  readonly oboAudience: string;
   /** C10 用。この sub の推論を 0 件に絞る。空なら絞らない。 */
   readonly blockedSub: string;
   /** C7 用。主のモデルの最初のバイトまでの上限（ミリ秒、50 以上）。0 なら上限を設けない。 */
@@ -71,8 +67,6 @@ function read(app: App): PocConfig {
     inferenceConnector: get('inferenceConnector', 'bedrock-runtime'),
     primaryModel: get('primaryModel'),
     fallbackModel: get('fallbackModel'),
-    oboActorToken: get('oboActorToken', 'M2M'),
-    oboAudience: get('oboAudience', 'whoami'),
     blockedSub: get('blockedSub'),
     primaryFirstByteTimeoutMs: Number(get('primaryFirstByteTimeoutMs', '0')),
     githubProvider: get('githubProvider'),
