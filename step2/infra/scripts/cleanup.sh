@@ -50,4 +50,16 @@ if [ "$REC" != "null" ]; then
 fi
 echo "== ランディングページのセッションの鍵を消す（起動の Lambda が作ったもの）"
 aws ssm delete-parameter --name /gekko18/_landing/session-key 2>/dev/null && echo "消した: /gekko18/_landing/session-key" || true
+echo "== Image Builder が作った AMI、スナップショット、イメージ、SSM の AMI の ID を消す"
+for img in $(aws imagebuilder list-image-build-versions --image-version-arn \
+    "arn:aws:imagebuilder:ap-northeast-1:$(aws sts get-caller-identity --query Account --output text):image/gekko18-vm/1.0.0" \
+    --query 'imageSummaryList[].arn' --output text 2>/dev/null); do
+  aws imagebuilder delete-image --image-build-version-arn "$img" > /dev/null && echo "消した: $img"
+done
+for ami in $(aws ec2 describe-images --owners self --filters 'Name=name,Values=gekko18-vm-*' --query 'Images[].ImageId' --output text); do
+  snaps=$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
+  aws ec2 deregister-image --image-id "$ami" && echo "消した: $ami"
+  for s in $snaps; do aws ec2 delete-snapshot --snapshot-id "$s" && echo "消した: $s"; done
+done
+aws ssm delete-parameter --name /imagebuilder/gekko18/vm-ami 2>/dev/null && echo "消した: /imagebuilder/gekko18/vm-ami" || true
 echo "片付けた。続けて cdk destroy でスタックを消す"

@@ -3,17 +3,18 @@
 **この文書の読み手:** AWS CDK と AWS CLI を使える開発者で、[段階 2 の検証計画](../docs/poc-plan.md) のケースを試すために、東京リージョンに PoC 環境を作り、消す人。構成の理由は [段階 2 の設計書](../docs/blueprint.md) と [段階 1 の設計書](../../step1/docs/blueprint.md) にあり、ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
-- **作るもの:** 7 種類のスタックで、VPC、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM の起動テンプレートを作る。VM は、開発者が自分の URL を開くと起動の Lambda が起動する（[1. 構成](#1-スタックは-7-種類でdevenv-は開発者ごとに-1-つできる)）。
+- **作るもの:** 8 種類のスタックで、VPC、VM の AMI、共通の入口、Cognito、2 つの AgentCore Gateway、開発者ごとの VM の起動テンプレートを作る。VM は、開発者が自分の URL を開くと起動の Lambda が起動する（[1. 構成](#1-スタックは-8-種類でdevenv-は開発者ごとに-1-つできる)）。
 - **作り方:** Network と Identity を先に作り、利用者を作ってから、ソフトを上げて残りを作る。起動の Lambda は、利用者を作るときに記録した `sub` で所有者を照らす（[2. 作る](#2-利用者を先に作り所有者の-sub-を記録してから-vm-を作る)）。
 - **費用:** VM と中継は、使う間だけ動く。VM が 0 台なら、中継も 0 台になる。使わない間はスタックを残して 0 台で待ち、段階を終えるときに消す（[4. 費用](#4-時間で課金されるのは-vm中継公開-ipebs-でどれも使う間だけ動く)）。
 - **設計書との違い:** 検証を安く速く回すため、MFA を省き、モデルを Haiku にする（[5. 設計書から外した点](#5-設計書から外した点)）。
 
-## 1. スタックは 7 種類で、DevEnv は開発者ごとに 1 つできる
+## 1. スタックは 8 種類で、DevEnv は開発者ごとに 1 つできる
 デプロイの順は、表の上から下である（Front は Network の後、DevEnv より前ならよい）。入口のドメインは `cdk.json` の `gekko:domain` と `gekko:hostedZone` で、開発者の URL は `https://<利用者>.<domain>` になる。利用者の一覧は `cdk.json` の `gekko:users`（デフォルトは `dev-a,dev-b`）で、DevEnv は利用者ごとに 1 つできる。
 
 | スタック | 主な中身 |
 |---|---|
 | Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、VPC Flow Logs と DNS のクエリログ、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
+| Gekko18Image | VM の AMI を作る Image Builder（コンポーネント、レシピ、パイプライン、ライフサイクル）。できた AMI の ID を SSM の `/imagebuilder/gekko18/vm-ami` に書く |
 | Gekko18Cert | 入口の証明書 2 枚（開発者の `*.gekko18.mahitotsu.com` と、ランディングページの `gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
 | Gekko18Front | 全員に共通の入口と VM の管理。開発者の CloudFront（代替ドメイン `*.<domain>`）、ランディングページの CloudFront（`<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*` とランディングページ）、登録の Lambda |
 | Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、ランディングページのクライアントと設定、終了時の失効（EventBridge と Lambda） |
@@ -38,6 +39,9 @@ npm run build && npm run synth           # 型の検査と合成（cdk-nag の�
 npx cdk deploy Gekko18Network Gekko18Identity
 scripts/create-test-users.sh --set-password   # dev-a と dev-b を作り、パスワードを入力し、sub を SSM に書く
 scripts/stage-artifacts.sh               # ソフトを取り、S3 の artifacts/ に上げる
+npx cdk deploy Gekko18Image
+aws imagebuilder start-image-pipeline-execution --region ap-northeast-1 \
+  --image-pipeline-arn <Gekko18Image の出力 PipelineArn>   # VM の AMI を作る（20〜30 分）。SSM の /imagebuilder/gekko18/vm-ami に ID が入る
 npx cdk deploy --all
 ```
 
@@ -140,6 +144,7 @@ PoC では、トークンが発行され、経路が通ることの確認を優�
 - **AWS MCP Server の署名:** Gateway は実行ロールで SigV4 署名する。署名のサービス名は `aws-mcp` で通った（C39）。文書には書かれていない。ターゲットの作成やツールの同期が署名の誤りで失敗したら、`-c gekko:awsMcpService=<名前>` で変えてデプロイし直す。
 - **Consent portal の callback:** ポータルの URL は、ポータルを作るまで決まらない。そこで、ポータル用の Cognito のアプリクライアントへの callback の登録は、カスタムリソース（`gateway-stack.ts` の `PortalCallback2`）が後から行う。このクライアントを CloudFormation で変えると、callback が仮の値に戻る。そのときは、カスタムリソースの ID を変えてデプロイし、作り直す。
 - **モデルを呼べない:** `AccessDenied` が出るときは、Bedrock のモデルアクセスと、アカウントで使えるモデルを確かめる。Claude Haiku 5.5 は、このアカウントでは使えなかった（2026-12-16）。
+- **VM が起動しない:** `/imagebuilder/gekko18/vm-ami` がないと、起動テンプレートが AMI を決められない。パイプラインを動かすか、`-c gekko:vmImage=plain` で Amazon Linux 2023 のまま起動する（起動処理が `bake.sh` も動かすので遅い）。ソフトの版を上げたときも、パイプラインを動かす。
 - **VM の起動処理が止まる:** `owner-sub` か `artifacts/` のソフトがないと、`bootstrap.sh` は待ったあとで失敗する。`create-test-users.sh` か `stage-artifacts.sh` を実行してから、VM の中で `sudo bash /var/lib/cloud/instance/scripts/part-001` を実行し、起動処理をやり直す。
 - **起動テンプレートを変えた:** 動いている VM と中継は、そのまま古い版で動く。新しい版は、次に起動したものから使われる。今の VM を替えるときは、VM を終了して `SiteUrl` を開き直す。
 - **トークンプロキシを再起動した:** トークンはメモリーにだけあるので、消える。開発者がブラウザでサインインし直すまで、Claude Code は 503 を受ける（C45）。

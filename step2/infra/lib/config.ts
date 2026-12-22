@@ -37,6 +37,8 @@ export interface PocConfig {
   readonly instanceType: string;
   /** VM をスポット（1 回限り、回収されたら終了）で起動するか。 */
   readonly spot: boolean;
+  /** VM の AMI。baked は Image Builder が焼いたもの（SSM の /imagebuilder/gekko18/vm-ami）、plain は Amazon Linux 2023 の最新。 */
+  readonly vmImage: 'baked' | 'plain';
   /** ブラウザの接続が切れてから code-server が終了し、VM が消えるまでの分（2 以上）。 */
   readonly idleTimeoutMinutes: number;
   /** true なら、中継の試しの裏側（Probe スタック）を作る。 */
@@ -81,6 +83,7 @@ function read(app: App): PocConfig {
     forbidAwsRunScript: get('forbidAwsRunScript', 'false') === 'true',
     instanceType: get('instanceType', 't3a.small'),
     spot: get('spot', 'true') !== 'false',
+    vmImage: get('vmImage', 'baked') === 'plain' ? 'plain' : 'baked',
     idleTimeoutMinutes: Number(get('idleTimeoutMinutes', '30')),
     probe: get('probe', 'false') === 'true',
     domain: get('domain', 'gekko18.mahitotsu.com'),

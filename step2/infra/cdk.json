@@ -17,6 +17,7 @@
     "gekko:forbidAwsRunScript": "false",
     "gekko:instanceType": "t3a.small",
     "gekko:spot": "true",
+    "gekko:vmImage": "baked",
     "gekko:idleTimeoutMinutes": 30,
     "gekko:domain": "gekko18.mahitotsu.com",
     "gekko:hostedZone": "mahitotsu.com",

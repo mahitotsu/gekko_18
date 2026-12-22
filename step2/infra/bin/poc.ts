@@ -11,6 +11,7 @@ import { DevEnvStack } from '../lib/devenv-stack.js';
 import { CertStack } from '../lib/cert-stack.js';
 import { FrontStack } from '../lib/front-stack.js';
 import { ProbeStack } from '../lib/probe-stack.js';
+import { ImageStack } from '../lib/image-stack.js';
 import { readConfig } from '../lib/config.js';
 
 const app = new App();
@@ -18,6 +19,8 @@ const cfg = readConfig(app);
 const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: 'ap-northeast-1' };
 
 const network = new NetworkStack(app, 'Gekko18Network', { env, cfg });
+// VM の AMI（Image Builder）。起動テンプレートは、できた AMI の ID を SSM から起動のたびに読む
+new ImageStack(app, 'Gekko18Image', { env, cfg, network });
 // 入口の CloudFront の証明書は us-east-1 に置く
 const cert = new CertStack(app, 'Gekko18Cert', {
   env: { account: env.account, region: 'us-east-1' }, cfg, crossRegionReferences: true,

@@ -266,7 +266,12 @@ def _callback(user: str, host: str, query: dict, cfg: dict, event: dict) -> dict
         return _deny(f"sub is not the owner of {user}")  # D2
     usable = _usable(_find(user))
     created = not usable
-    inst = usable[0] if usable else _launch(user)
+    try:
+        inst = usable[0] if usable else _launch(user)
+    except Exception as e:  # noqa: BLE001
+        # 落ちると関数 URL が 502 を返し、CloudFront が起動の画面に戻すので、サインインと失敗を繰り返す。画面を返して断つ
+        print({"error": "launch failed", "user": user, "reason": str(e)}, flush=True)
+        return _resp(500, _page("failed.html"))
     _relay_up()
     print({"action": "launch", "user": user, "instance": inst["InstanceId"], "created": created}, flush=True)
     clear = f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"

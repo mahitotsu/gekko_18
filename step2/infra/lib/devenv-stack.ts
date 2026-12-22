@@ -8,6 +8,7 @@ import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
 import { IdentityStack } from './identity-stack.js';
 import { NetworkStack } from './network-stack.js';
+import { VM_AMI_PARAM } from './image-stack.js';
 
 export interface DevEnvStackProps extends StackProps {
   readonly cfg: PocConfig;
@@ -46,7 +47,10 @@ export class DevEnvStack extends Stack {
     const template = new ec2.LaunchTemplate(this, 'VmTemplate', {
       launchTemplateName: `${cfg.prefix}-${user}`,
       instanceType: new ec2.InstanceType(cfg.instanceType),
-      machineImage: ec2.MachineImage.latestAmazonLinux2023(),
+      // 焼いた AMI は、Image Builder が SSM に書いた ID を起動のたびに読む。plain は焼いていない AL2023 で、bootstrap.sh が bake.sh も動かす
+      machineImage: cfg.vmImage === 'baked'
+        ? ec2.MachineImage.resolveSsmParameterAtLaunch(VM_AMI_PARAM)
+        : ec2.MachineImage.latestAmazonLinux2023(),
       role: base.role,
       userData,
       blockDevices: [{ deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(30, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3 }) }],

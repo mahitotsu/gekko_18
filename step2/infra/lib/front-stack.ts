@@ -19,6 +19,7 @@ import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
 import { NetworkStack } from './network-stack.js';
+import { VM_AMI_PARAM } from './image-stack.js';
 
 export interface FrontStackProps extends StackProps {
   readonly cfg: PocConfig;
@@ -212,6 +213,11 @@ export class FrontStack extends Stack {
     }));
     launch.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ec2:RunInstances'], resources: [ec2Arn('volume/*'), ec2Arn('network-interface/*'), ec2Arn('image/*', '')],
+    }));
+    // 起動テンプレートは AMI を resolve:ssm で読むので、起動する側にもそのパラメーターを読む権限が要る
+    launch.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameters'],
+      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${VM_AMI_PARAM}`],
     }));
     launch.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ec2:CreateTags'], resources: [ec2Arn('instance/*'), ec2Arn('volume/*'), ec2Arn('network-interface/*')],
