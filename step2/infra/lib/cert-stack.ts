@@ -14,6 +14,8 @@ export interface CertStackProps extends StackProps {
  */
 export class CertStack extends Stack {
   readonly certificate: acm.Certificate;
+  /** ランディングページ（<domain> そのもの）の証明書。ワイルドカードは <domain> を覆わない。 */
+  readonly landingCertificate: acm.Certificate;
 
   constructor(scope: Construct, id: string, props: CertStackProps) {
     super(scope, id, props);
@@ -22,6 +24,11 @@ export class CertStack extends Stack {
     // ワイルドカードは 1 階層だけを覆う。開発者ごとの <利用者>.<domain> はすべてこれで覆える
     this.certificate = new acm.Certificate(this, 'Wildcard', {
       domainName: `*.${cfg.domain}`,
+      validation: acm.CertificateValidation.fromDns(zone),
+    });
+    // 今の証明書に名前を足すと置き換えになり、使用中の古い証明書を消せずに詰まるので、別の証明書にする
+    this.landingCertificate = new acm.Certificate(this, 'Landing', {
+      domainName: cfg.domain,
       validation: acm.CertificateValidation.fromDns(zone),
     });
   }

@@ -48,4 +48,6 @@ if [ "$REC" != "null" ]; then
     --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":$REC}]}" > /dev/null
   echo "消した: gekko18-relay.$ZONE_NAME"
 fi
+echo "== ランディングページのセッションの鍵を消す（起動の Lambda が作ったもの）"
+aws ssm delete-parameter --name /gekko18/_landing/session-key 2>/dev/null && echo "消した: /gekko18/_landing/session-key" || true
 echo "片付けた。続けて cdk destroy でスタックを消す"

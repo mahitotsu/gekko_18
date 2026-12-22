@@ -14,9 +14,9 @@
 | スタック | 主な中身 |
 |---|---|
 | Gekko18Network | VPC（1 AZ、パブリックサブネット、S3 のゲートウェイ型の VPC エンドポイント）、VPC Flow Logs と DNS のクエリログ、中継のセキュリティグループ、DNS Firewall、ソフト置き場の S3、EFS と利用者ごとのアクセスポイント、VM のロール |
-| Gekko18Cert | 入口の証明書（`*.gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
-| Gekko18Front | 全員に共通の入口と VM の管理。CloudFront 1 つ（代替ドメイン `*.<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*`）、登録の Lambda |
-| Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、トークン交換用と M2M 用のクライアント、終了時の失効（EventBridge と Lambda） |
+| Gekko18Cert | 入口の証明書 2 枚（開発者の `*.gekko18.mahitotsu.com` と、ランディングページの `gekko18.mahitotsu.com`）。CloudFront の証明書は us-east-1 に置くので、このスタックだけ us-east-1 |
+| Gekko18Front | 全員に共通の入口と VM の管理。開発者の CloudFront（代替ドメイン `*.<domain>`）、ランディングページの CloudFront（`<domain>`）、中継の nginx の ASG（0 台か 1 台、スポットの t4g、公開 IP あり）と書き出せる証明書、公開ゾーンのレコード、Cloud Map の名前空間、起動の Lambda（`/_launch/*` とランディングページ）、登録の Lambda |
+| Gekko18Identity | Cognito のユーザープール、Managed Login のドメイン、リソースサーバー、ランディングページのクライアントと設定、終了時の失効（EventBridge と Lambda） |
 | Gekko18Tools | whoami（MCP サーバー）と、リクエストインターセプターの Lambda |
 | Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット（whoami、AWS MCP Server、GitHub）、フォールバックのルール、レート制限、Cedar のポリシー、リソースポリシー（自分の Cognito が発行し、scope `gateway/invoke` を持つトークンだけを受ける）、credential provider、Consent portal（GitHub を使うときだけ） |
 | Gekko18Dev-dev-a、Gekko18Dev-dev-b | VM の起動テンプレートとセキュリティグループ、利用者の web クライアント、VM と起動の Lambda が読む設定（SSM パラメーター）。EC2 は持たない |
@@ -45,7 +45,8 @@ npx cdk deploy --all
 
 期待する結果は次のとおり。
 - `create-test-users.sh` が、利用者ごとに「作った」「パスワードを設定した」「sub を書いた」と出す。パスワードは Cognito だけが持ち、ほかには保存しない。`--set-password` は入力を求めるので、検証の担当者が自分の端末で実行する。パスワードを変えるときも、同じように実行する。
-- `cdk deploy --all` の出力に、利用者ごとの `SiteUrl`（`https://<利用者>.<domain>`）と、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。デプロイでは VM も中継も起動しない。
+- `cdk deploy --all` の出力に、ランディングページの `LandingUrl`（`https://<domain>`）、利用者ごとの `SiteUrl`（`https://<利用者>.<domain>`）、Gateway の `InferenceGatewayUrl` と `McpGatewayUrl` が出る。デプロイでは VM も中継も起動しない。
+- 開発者が `LandingUrl` を開いてサインインすると、自分の VM の状態と「開く」「終了する」が出る。「開く」は `SiteUrl` に移る。
 - 開発者が `SiteUrl` を開くと、CloudFront が起動の画面（`/_launch/`）を返す。サインインの後、起動の Lambda が所有者を照らして VM を起動し、中継を 1 台にする。画面は、VM の準備ができると元のページに移る。
 - VM が起動すると、登録の Lambda が Cloud Map の `<利用者>.vm.gekko18.internal` に登録する。中継は、nginx の用意ができてから、登録の Lambda が `gekko18-relay.<hostedZone>` をその公開 IP に向ける。VM の起動処理のログは VM の `/var/log/gekko-bootstrap.log` にあり、最後の行が `gekko bootstrap done` になる。
 

@@ -74,3 +74,48 @@ class Pkce(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Session(unittest.TestCase):
+    KEY = b"k" * 32
+
+    def test_round_trip(self):
+        v = index.sign_session("dev-a", self.KEY, now=1000)
+        self.assertEqual(index.verify_session(v, self.KEY, now=1001), "dev-a")
+
+    def test_expired(self):
+        v = index.sign_session("dev-a", self.KEY, now=1000)
+        self.assertIsNone(index.verify_session(v, self.KEY, now=1000 + index.SESSION_SECONDS))
+
+    def test_tampered_or_other_key(self):
+        v = index.sign_session("dev-a", self.KEY, now=1000)
+        body, sig = v.split(".")
+        forged = base64.urlsafe_b64encode(json.dumps({"u": "dev-b", "exp": 9999999999}).encode()).decode().rstrip("=")
+        self.assertIsNone(index.verify_session(f"{forged}.{sig}", self.KEY, now=1001))
+        self.assertIsNone(index.verify_session(v, b"x" * 32, now=1001))
+        for bad in ["", None, "a", "a.b.c"]:
+            self.assertIsNone(index.verify_session(bad, self.KEY, now=1001), bad)
+
+
+class SameOrigin(unittest.TestCase):
+    def test_origin(self):
+        host = "gekko18.example.com"
+        self.assertTrue(index.same_origin({"origin": "https://gekko18.example.com"}, host))
+        for bad in [{}, {"origin": "https://dev-a.gekko18.example.com"}, {"origin": "http://gekko18.example.com"},
+                    {"origin": "null"}]:
+            self.assertFalse(index.same_origin(bad, host), bad)
+        self.assertFalse(index.same_origin({"origin": "https://"}, ""))
+
+
+class Routing(unittest.TestCase):
+    def test_landing_host_goes_to_landing(self):
+        calls = []
+        orig, index._landing = index._landing, lambda *a: calls.append(a) or {"statusCode": 200}
+        old_host, index.LANDING_HOST = index.LANDING_HOST, "gekko18.example.com"
+        try:
+            index.handler({"rawPath": "/", "headers": {"x-gekko-host": "gekko18.example.com"}}, None)
+            self.assertEqual(len(calls), 1)
+            index.handler({"rawPath": "/_launch/", "headers": {"x-gekko-host": "dev-a.gekko18.example.com"}}, None)
+            self.assertEqual(len(calls), 1)
+        finally:
+            index._landing, index.LANDING_HOST = orig, old_host

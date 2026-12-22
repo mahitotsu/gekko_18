@@ -22,7 +22,8 @@ const network = new NetworkStack(app, 'Gekko18Network', { env, cfg });
 const cert = new CertStack(app, 'Gekko18Cert', {
   env: { account: env.account, region: 'us-east-1' }, cfg, crossRegionReferences: true,
 });
-new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate, crossRegionReferences: true });
+new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate,
+  landingCertificate: cert.landingCertificate, crossRegionReferences: true });
 // 中継の試し（中継の ASG に、CloudFront から HTTPS と WebSocket で届くか）の裏側。-c gekko:probe=true で作る
 if (cfg.probe) new ProbeStack(app, 'Gekko18Probe', { env, cfg, network });
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });

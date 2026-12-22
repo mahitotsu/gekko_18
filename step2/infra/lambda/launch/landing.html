@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>gekko18 開発環境</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;margin:3rem auto;max-width:40rem;padding:0 1rem;color:#222;line-height:1.6}
+header{display:flex;justify-content:space-between;align-items:baseline}
+section{border:1px solid #ddd;border-radius:8px;padding:1rem 1.25rem;margin:1.25rem 0}
+h2{font-size:1.1rem;margin:0 0 .5rem}
+.muted{color:#666;font-size:.9rem}
+.actions{display:flex;gap:.75rem;margin-top:.75rem}
+a.button,button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #888;background:#fff;color:#222;text-decoration:none;cursor:pointer}
+a.button.primary{background:#1f5fbf;border-color:#1f5fbf;color:#fff}
+button:disabled{opacity:.5;cursor:default}
+@media (prefers-color-scheme: dark){
+  body{background:#161616;color:#ddd} section{border-color:#444} .muted{color:#aaa}
+  a.button,button{background:#222;color:#ddd;border-color:#666}
+}
+</style>
+</head><body>
+<header><h1>gekko18 開発環境</h1><a href="/signout" class="muted">サインアウト</a></header>
+
+<section id="env">
+  <h2>自分の環境</h2>
+  <p id="state">状態を確かめています。</p>
+  <div class="actions">
+    <a id="open" class="button primary" href="#">開く</a>
+    <button id="stop" type="button" disabled>終了する</button>
+  </div>
+  <p class="muted">「開く」を押すと、VM がなければ起動します。数分かかります。使い終わったら、ブラウザのタブを閉じれば 30 分後に自動で終了します。</p>
+</section>
+
+<section>
+  <h2>この環境のルール</h2>
+  <ul>
+    <li>機密のコードと、本物の認証情報（本番のキー、個人のトークン）を置かない。外への通信はまだ制限していません。</li>
+    <li>AI に渡してよいのは、この環境の中のコードと文書だけです。</li>
+    <li>困ったことや気づいたことは、チームの連絡先に知らせてください。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>チーム</h2>
+  <p class="muted">お知らせと連絡先は、ここに載せます（準備中）。</p>
+</section>
+
+<script>
+const label = { none: "VM はありません。", pending: "VM を起動しています。", running: "VM が動いています。", "shutting-down": "VM を終了しています。" };
+async function refresh() {
+  const r = await fetch("/api/env", { cache: "no-store" });
+  if (r.status === 401) { location.replace("/signin"); return; }
+  const env = await r.json();
+  document.getElementById("state").textContent = `${env.user}: ${label[env.status] || env.status}`;
+  document.getElementById("open").href = env.url;
+  document.getElementById("stop").disabled = !(env.status === "running" || env.status === "pending");
+}
+document.getElementById("stop").addEventListener("click", async () => {
+  if (!confirm("VM を終了します。保存していない編集は失われます。よろしいですか。")) return;
+  document.getElementById("stop").disabled = true;
+  // CloudFront の OAC を通す POST は、本文の SHA-256 を送る必要がある（空の本文）
+  await fetch("/api/env/stop", { method: "POST", headers: { "x-amz-content-sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" } });
+  refresh();
+});
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body></html>

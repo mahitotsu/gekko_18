@@ -24,6 +24,7 @@ export interface FrontStackProps extends StackProps {
   readonly cfg: PocConfig;
   readonly network: NetworkStack;
   readonly certificate: acm.ICertificate;
+  readonly landingCertificate: acm.ICertificate;
 }
 
 /**
@@ -37,7 +38,7 @@ export interface FrontStackProps extends StackProps {
 export class FrontStack extends Stack {
   constructor(scope: Construct, id: string, props: FrontStackProps) {
     super(scope, id, props);
-    const { cfg, network, certificate } = props;
+    const { cfg, network, certificate, landingCertificate } = props;
     const project = 'gekko18-poc';
 
     // ---------------- VM の発見: Cloud Map ----------------
@@ -181,6 +182,7 @@ export class FrontStack extends Stack {
       memorySize: 256,
       environment: {
         PROJECT_TAG: project, PARAM_PREFIX: cfg.paramPrefix, DOMAIN: cfg.domain, RELAY_ASG: relayAsgName,
+        LANDING_HOST: cfg.domain,
       },
     });
     const ec2Arn = (resource: string, account: string = this.account) => `arn:aws:ec2:${this.region}:${account}:${resource}`;
@@ -188,6 +190,16 @@ export class FrontStack extends Stack {
     launch.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'],
       resources: ['config', 'launch', 'owner-sub'].map((n) => `arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/*/${n}`),
+    }));
+    // ランディングページの設定と、セッションに署名する鍵（鍵は Lambda が最初に作る。AWS 管理の aws/ssm キーで暗号化）
+    launch.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameter', 'ssm:PutParameter'],
+      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/_landing/*`],
+    }));
+    // ランディングページの終了のボタン。PoC のタグを持つ VM だけ。どの VM かは、Lambda がセッションの利用者名で探す
+    launch.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ec2:TerminateInstances'], resources: [ec2Arn('instance/*')],
+      conditions: { StringEquals: { 'aws:ResourceTag/project': project } },
     }));
     // 起動は、PoC の起動テンプレートからだけ。タグのない VM は作れない
     launch.addToRolePolicy(new iam.PolicyStatement({
@@ -265,6 +277,26 @@ export class FrontStack extends Stack {
     new route53.ARecord(this, 'Wildcard4', { zone, recordName: `*.${cfg.domain}`, target });
     new route53.AaaaRecord(this, 'Wildcard6', { zone, recordName: `*.${cfg.domain}`, target });
 
+    // ---------------- ランディングページ: 別の CloudFront（段階 2 の計画 2-2） ----------------
+    // 開発者の配信とは、オリジンもエラーの扱いも違うので分ける。中身は起動の Lambda が Host で振り分けて返す
+    const landing = new cloudfront.Distribution(this, 'LandingCdn', {
+      comment: `${cfg.prefix} landing page`,
+      domainNames: [cfg.domain],
+      certificate: landingCertificate,
+      defaultBehavior: {
+        origin: origins.FunctionUrlOrigin.withOriginAccessControl(launchUrl),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+        cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        functionAssociations: [{ function: copyHost, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
+      },
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+    });
+    const landingTarget = route53.RecordTarget.fromAlias(new route53Targets.CloudFrontTarget(landing));
+    new route53.ARecord(this, 'Landing4', { zone, recordName: cfg.domain, target: landingTarget });
+    new route53.AaaaRecord(this, 'Landing6', { zone, recordName: cfg.domain, target: landingTarget });
+
     // ---------------- VM の管理: Cloud Map への登録 ----------------
     const register = new lambda.Function(this, 'Register', {
       runtime: lambda.Runtime.PYTHON_3_13,
@@ -315,6 +347,7 @@ export class FrontStack extends Stack {
     });
 
     new CfnOutput(this, 'SiteUrlPattern', { value: `https://<user>.${cfg.domain}` });
+    new CfnOutput(this, 'LandingUrl', { value: `https://${cfg.domain}` });
     new CfnOutput(this, 'RelayAsgName', { value: relayAsg.autoScalingGroupName });
     new CfnOutput(this, 'RelayName', { value: relayName });
     new CfnOutput(this, 'VmNamespaceId', { value: namespace.namespaceId });

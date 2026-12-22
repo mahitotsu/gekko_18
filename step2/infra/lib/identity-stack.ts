@@ -6,6 +6,7 @@ import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
@@ -87,6 +88,38 @@ export class IdentityStack extends Stack {
         detail: { state: ['terminated'] },
       },
       targets: [new targets.LambdaFunction(revoke, { retryAttempts: 4 })],
+    });
+
+    // ---------------- ランディングページのサインイン（段階 2 の計画 2-2） ----------------
+    // 公開クライアント。ランディングの Lambda は、利用者を決めるのに ID トークンを 1 度使うだけで、トークンを持ち続けない
+    const landingUrl = `https://${cfg.domain}`;
+    const landingClient = new cognito.UserPoolClient(this, 'LandingClient', {
+      userPool: this.userPool,
+      userPoolClientName: 'landing',
+      generateSecret: false,
+      authFlows: {},
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [cognito.OAuthScope.OPENID],
+        callbackUrls: [`${landingUrl}/callback`],
+        logoutUrls: [`${landingUrl}/`],
+      },
+      idTokenValidity: Duration.minutes(5),
+      accessTokenValidity: Duration.minutes(5),
+      refreshTokenValidity: Duration.hours(1),
+    });
+    new cognito.CfnManagedLoginBranding(this, 'LandingBranding', {
+      userPoolId: this.userPool.userPoolId, clientId: landingClient.userPoolClientId, useCognitoProvidedValues: true,
+    });
+    // 利用者名に _ は使えないので、利用者の設定（<prefix>/<user>/config）と重ならない
+    new ssm.StringParameter(this, 'LandingConfig', {
+      parameterName: `${cfg.paramPrefix}/_landing/config`,
+      stringValue: this.toJsonString({
+        client_id: landingClient.userPoolClientId,
+        cognito_domain: this.domainUrl,
+        user_pool_id: this.userPool.userPoolId,
+        region: this.region,
+      }),
     });
 
     new CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });

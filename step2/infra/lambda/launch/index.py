@@ -9,11 +9,22 @@ Host を写したヘッダー x-gekko-host の先頭のラベルで決める。�
 - /_launch/wait      起動中の画面。/_launch/status と /_vm/health を聞き、準備ができたら元のパスへ移る。
 - /_launch/status    その利用者の VM の状態。VM があれば、中継の台数を 1 に戻す。
 
+ランディングページ（段階 2 の計画 2-2）も受け持つ。x-gekko-host が LANDING_HOST のときは、そちらの経路に入る。
+
+- /                  ランディングページ。セッションがなければ /signin へ。
+- /signin, /callback landing クライアントで Cognito にサインインし、署名したセッションの Cookie を出す。
+- /signout           セッションを消し、Cognito からもサインアウトする。
+- /api/env           本人の VM の状態（GET）。
+- /api/env/stop      本人の VM を終了する（POST だけ。Origin がランディングページのときだけ）。
+
+Cookie はすべて __Host- を付ける。開発者のサブドメイン（AI が書いたコードが動く）から上書きされないようにするため。
+
 対象の VM は、いつも Owner タグ（利用者名）で探す。呼び出し元は VM の ID を指定できない。
 """
 import base64
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -28,7 +39,11 @@ PROJECT = os.environ.get("PROJECT_TAG", "gekko18-poc")
 PARAM_PREFIX = os.environ.get("PARAM_PREFIX", "/gekko18")
 DOMAIN = os.environ.get("DOMAIN", "")
 RELAY_ASG = os.environ.get("RELAY_ASG", "")
-COOKIE = "gekko_launch"
+LANDING_HOST = os.environ.get("LANDING_HOST", "")
+COOKIE = "__Host-gekko_launch"
+LANDING_AUTH_COOKIE = "__Host-gekko_signin"
+SESSION_COOKIE = "__Host-gekko_session"
+SESSION_SECONDS = 8 * 3600
 USER_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 STATES = ["pending", "running", "shutting-down"]
 HERE = os.path.dirname(__file__)
@@ -78,6 +93,38 @@ def unpack_cookie(value: str | None) -> tuple[str, str, str] | None:
     except Exception:
         return None
     return state, verifier, safe_rd(rd)
+
+
+def sign_session(user: str, key: bytes, now: float | None = None) -> str:
+    """利用者名と期限に HMAC-SHA256 で署名した、セッションの Cookie の値。"""
+    now = time.time() if now is None else now
+    body = base64.urlsafe_b64encode(json.dumps({"u": user, "exp": int(now) + SESSION_SECONDS}).encode()).decode().rstrip("=")
+    sig = base64.urlsafe_b64encode(hmac.new(key, body.encode(), hashlib.sha256).digest()).decode().rstrip("=")
+    return f"{body}.{sig}"
+
+
+def verify_session(value: str | None, key: bytes, now: float | None = None) -> str | None:
+    """署名と期限が正しければ利用者名を、そうでなければ None を返す。"""
+    now = time.time() if now is None else now
+    if not value or value.count(".") != 1:
+        return None
+    body, sig = value.split(".")
+    want = base64.urlsafe_b64encode(hmac.new(key, body.encode(), hashlib.sha256).digest()).decode().rstrip("=")
+    if not hmac.compare_digest(sig, want):
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except Exception:
+        return None
+    user = data.get("u")
+    if not isinstance(user, str) or not USER_RE.match(user) or float(data.get("exp", 0)) <= now:
+        return None
+    return user
+
+
+def same_origin(headers: dict, host: str = LANDING_HOST) -> bool:
+    """状態を変える要求は、ランディングページ自身から来たものだけを受ける。親子は同じサイトなので SameSite では防げない。"""
+    return bool(host) and headers.get("origin") == f"https://{host}"
 
 
 def claims_of(id_token: str) -> dict:
@@ -168,12 +215,30 @@ def _deny(reason: str) -> dict:
     return _resp(403, _page("denied.html"))
 
 
-def _cookie_value(event: dict) -> str | None:
+def _cookie_value(event: dict, name: str = COOKIE) -> str | None:
     for c in event.get("cookies") or []:
         k, _, v = c.partition("=")
-        if k.strip() == COOKIE:
+        if k.strip() == name:
             return v.strip()
     return None
+
+
+def _exchange(cfg: dict, code: str, redirect_uri: str, verifier: str) -> tuple[dict, str | None]:
+    """認可コードを ID トークンに替え、中身を確かめる。問題があれば (空, 理由) を返す。"""
+    body = urllib.parse.urlencode({
+        "grant_type": "authorization_code", "client_id": cfg["client_id"], "code": code,
+        "redirect_uri": redirect_uri, "code_verifier": verifier,
+    }).encode()
+    req = urllib.request.Request(f"{cfg['cognito_domain']}/oauth2/token", data=body,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            tokens = json.load(r)
+    except urllib.error.HTTPError as e:
+        return {}, f"token endpoint {e.code}"
+    claims = claims_of(tokens["id_token"])
+    issuer = f"https://cognito-idp.{cfg['region']}.amazonaws.com/{cfg['user_pool_id']}"
+    return claims, check_claims(claims, cfg["client_id"], issuer)
 
 
 def _start(user: str, host: str, query: dict, cfg: dict) -> dict:
@@ -184,7 +249,7 @@ def _start(user: str, host: str, query: dict, cfg: dict) -> dict:
         "response_type": "code", "client_id": cfg["client_id"], "redirect_uri": f"https://{host}/_launch/callback",
         "scope": "openid", "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
     }
-    cookie = f"{COOKIE}={pack_cookie(state, verifier, rd)}; Path=/_launch/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"
+    cookie = f"{COOKIE}={pack_cookie(state, verifier, rd)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"
     return _redirect(f"{cfg['cognito_domain']}/oauth2/authorize?{urllib.parse.urlencode(params)}", [cookie])
 
 
@@ -193,20 +258,7 @@ def _callback(user: str, host: str, query: dict, cfg: dict, event: dict) -> dict
     if not saved or not query.get("code") or not secrets.compare_digest(saved[0], query.get("state", "")):
         return _deny("state mismatch")
     _, verifier, rd = saved
-    body = urllib.parse.urlencode({
-        "grant_type": "authorization_code", "client_id": cfg["client_id"], "code": query["code"],
-        "redirect_uri": f"https://{host}/_launch/callback", "code_verifier": verifier,
-    }).encode()
-    req = urllib.request.Request(f"{cfg['cognito_domain']}/oauth2/token", data=body,
-                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            tokens = json.load(r)
-    except urllib.error.HTTPError as e:
-        return _deny(f"token endpoint {e.code}")
-    claims = claims_of(tokens["id_token"])
-    issuer = f"https://cognito-idp.{cfg['region']}.amazonaws.com/{cfg['user_pool_id']}"
-    problem = check_claims(claims, cfg["client_id"], issuer)
+    claims, problem = _exchange(cfg, query["code"], f"https://{host}/_launch/callback", verifier)
     if problem:
         return _deny(problem)
     owner_sub = _param(f"{PARAM_PREFIX}/{user}/owner-sub")
@@ -217,7 +269,7 @@ def _callback(user: str, host: str, query: dict, cfg: dict, event: dict) -> dict
     inst = usable[0] if usable else _launch(user)
     _relay_up()
     print({"action": "launch", "user": user, "instance": inst["InstanceId"], "created": created}, flush=True)
-    clear = f"{COOKIE}=; Path=/_launch/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+    clear = f"{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
     return _redirect(f"/_launch/wait?rd={urllib.parse.quote(rd)}", [clear])
 
 
@@ -230,10 +282,92 @@ def _status(user: str) -> dict:
     return _resp(200, json.dumps({"status": state}), "application/json")
 
 
+# ---------------- ランディングページ ----------------
+_session_key: bytes | None = None
+
+
+def _key() -> bytes:
+    """セッションに署名する鍵。なければ作る（SecureString、AWS 管理の aws/ssm キー）。"""
+    global _session_key
+    if _session_key is None:
+        name = f"{PARAM_PREFIX}/_landing/session-key"
+        try:
+            value = ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+        except ssm.exceptions.ParameterNotFound:
+            try:
+                ssm.put_parameter(Name=name, Value=secrets.token_urlsafe(48), Type="SecureString", Overwrite=False)
+            except ssm.exceptions.ParameterAlreadyExists:
+                pass  # 同時に作った別の実行に任せる
+            value = ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+        _session_key = value.encode()
+    return _session_key
+
+
+def _session_cookie(value: str, max_age: int) -> str:
+    return f"{SESSION_COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+
+
+def _landing(event: dict, path: str, headers: dict, query: dict) -> dict:
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    cfg = json.loads(_param(f"{PARAM_PREFIX}/_landing/config") or "null")
+    if not cfg:
+        return _resp(503, "not configured", "text/plain")
+    host = LANDING_HOST
+    if path == "/signin":
+        state = secrets.token_urlsafe(24)
+        verifier, challenge = pkce_pair()
+        params = {
+            "response_type": "code", "client_id": cfg["client_id"], "redirect_uri": f"https://{host}/callback",
+            "scope": "openid", "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
+        }
+        cookie = f"{LANDING_AUTH_COOKIE}={pack_cookie(state, verifier, '/')}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"
+        return _redirect(f"{cfg['cognito_domain']}/oauth2/authorize?{urllib.parse.urlencode(params)}", [cookie])
+    if path == "/callback":
+        saved = unpack_cookie(_cookie_value(event, LANDING_AUTH_COOKIE))
+        if not saved or not query.get("code") or not secrets.compare_digest(saved[0], query.get("state", "")):
+            return _deny("landing state mismatch")
+        claims, problem = _exchange(cfg, query["code"], f"https://{host}/callback", saved[1])
+        if problem:
+            return _deny(f"landing {problem}")
+        user = claims.get("cognito:username", "")
+        owner_sub = _param(f"{PARAM_PREFIX}/{user}/owner-sub") if USER_RE.match(user) else None
+        if not owner_sub or not secrets.compare_digest(claims["sub"], owner_sub):
+            return _deny(f"landing: {user} has no environment")
+        print({"action": "landing signin", "user": user}, flush=True)
+        clear = f"{LANDING_AUTH_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+        return _redirect("/", [clear, _session_cookie(sign_session(user, _key()), SESSION_SECONDS)])
+    if path == "/signout":
+        logout = urllib.parse.urlencode({"client_id": cfg["client_id"], "logout_uri": f"https://{host}/"})
+        return _redirect(f"{cfg['cognito_domain']}/logout?{logout}", [_session_cookie("", 0)])
+
+    user = verify_session(_cookie_value(event, SESSION_COOKIE), _key())
+    if path == "/":
+        return _resp(200, _page("landing.html")) if user else _redirect("/signin")
+    if not user:
+        return _resp(401, json.dumps({"error": "signin required"}), "application/json")
+    if path == "/api/env" and method == "GET":
+        found = _find(user)
+        usable = _usable(found)
+        state = usable[0]["State"]["Name"] if usable else (found[0]["State"]["Name"] if found else "none")
+        return _resp(200, json.dumps({"user": user, "status": state, "url": f"https://{user}.{DOMAIN}/"}), "application/json")
+    if path == "/api/env/stop" and method == "POST":
+        if not same_origin(headers):
+            print({"denied": "landing stop: origin", "user": user, "origin": headers.get("origin")}, flush=True)
+            return _resp(403, json.dumps({"error": "bad origin"}), "application/json")
+        ids = [i["InstanceId"] for i in _usable(_find(user))]
+        if ids:
+            ec2.terminate_instances(InstanceIds=ids)
+        print({"action": "landing stop", "user": user, "instances": ids}, flush=True)
+        return _resp(200, json.dumps({"stopped": ids}), "application/json")
+    return _resp(404, "not found", "text/plain")
+
+
 def handler(event, _context):
     path = event.get("rawPath", "")
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     query = event.get("queryStringParameters") or {}
+    if LANDING_HOST and headers.get("x-gekko-host", "").lower().split(":")[0] == LANDING_HOST:
+        return _landing(event, path, headers, query)
     if path in ("/_launch", "/_launch/"):
         return _resp(200, _page("launch.html"))
     if path == "/_launch/wait":
