@@ -1,0 +1,33 @@
+{
+  "kind": "grid",
+  "title": "段階 3 の入口と出口（計画）",
+  "desc": "開発者は CloudFront を通して、Web サイトと自分の VM に入る。Web サイトは Web function が受け、VM と proxy の EC2 を起動する。proxy の EC2 は VM がある間だけ動き、nginx が VM へ渡し、git proxy が許可したリポジトリへの書き込みにだけトークンを付け、Squid が許可したホスト名だけを外へ通す。git の通信も、git proxy の後に Squid を通る。S3 だけは、バケットを限った専用の経路で届く。VM からインターネットへの直接の経路はない。",
+  "nodes": [
+    { "id": "dev", "row": 0, "col": 1, "lines": ["開発者", "手元のブラウザ"], "shape": "actor" },
+    { "id": "cf", "row": 1, "col": 1, "lines": ["CloudFront", "Web サイトと VM の入口"] },
+    { "id": "web", "row": 1, "col": 0, "lines": ["Web function", "Web サイト、サインイン、起動"], "cls": "k1" },
+    { "id": "nginx", "row": 2, "col": 1, "lines": ["nginx", "reverse proxy"], "cls": "k2" },
+    { "id": "vm", "row": 3, "col": 1, "lines": ["開発者の VM", "公開 IP なし"] },
+    { "id": "squid", "row": 4, "col": 1, "lines": ["Squid", "forward proxy"], "cls": "k2" },
+    { "id": "git", "row": 3, "col": 2, "lines": ["git proxy", "リポジトリを絞り、トークンを付ける"], "cls": "k2" },
+    { "id": "s3", "row": 3, "col": 0, "lines": ["S3", "ソフトの置き場、OS のパッケージ"] },
+    { "id": "net", "row": 5, "col": 1, "lines": ["許可したホスト", "Gateway、パッケージ、GitHub"] }
+  ],
+  "edges": [
+    { "from": "dev", "to": "cf", "label": "開く" },
+    { "from": "cf", "to": "web", "label": "Web サイト" },
+    { "from": "cf", "to": "nginx", "label": "VM の画面" },
+    { "from": "nginx", "to": "vm", "label": "本人の VM に渡す" },
+    { "from": "web", "to": "nginx", "label": "proxy と VM を起動", "dashed": true },
+    { "from": "vm", "to": "squid", "label": "HTTPS" },
+    { "from": "vm", "to": "git", "label": "clone と push" },
+    { "from": "vm", "to": "s3", "label": "専用の経路" },
+    { "from": "squid", "to": "net", "label": "許可した宛先だけ" },
+    { "from": "git", "to": "squid", "label": "GitHub 宛て" }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "起動の権限を持つ" },
+    { "cls": "k2", "name": "proxy の EC2 1 台の中で動く（VM がある間だけ）" }
+  ],
+  "note": "実線は通信、破線は起動の操作。Web function は proxy の EC2 と VM を起動し、VM を終了する。"
+}
