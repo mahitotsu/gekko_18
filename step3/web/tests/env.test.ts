@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { openEnv, stopEnv, vmState, type Cloud, type Proxy, type Vm } from '../server/utils/env.ts'
+
+const err = (name: string) => Object.assign(new Error(name), { name })
+function fake(init: { vms?: Vm[], proxy?: Proxy, record?: string, launchError?: Error, startError?: Error } = {}) {
+  const calls: string[] = []
+  const s = { vms: init.vms ?? [], proxy: init.proxy ?? { state: 'stopped' }, record: init.record ?? '192.0.2.1' }
+  const cloud: Cloud = {
+    vms: async () => s.vms,
+    launch: async (u) => { calls.push(`launch ${u}`); if (init.launchError) throw init.launchError; s.vms = [{ id: 'i-new', state: 'pending' }]; return 'i-new' },
+    terminate: async (ids) => { calls.push(`terminate ${ids}`) },
+    proxy: async () => s.proxy,
+    startProxy: async () => { calls.push('start'); if (init.startError) throw init.startError },
+    proxyRecord: async () => s.record,
+    setProxyRecord: async (ip) => { calls.push(`record ${ip}`); s.record = ip },
+  }
+  return { cloud, calls }
+}
+const vm = (state: string) => [{ id: 'i-1', state }]
+
+test('0 台からは、VM と proxy を起動する', async () => {
+  const f = fake()
+  assert.deepEqual(await openEnv(f.cloud, 'dev-a'), { vm: 'starting', proxy: 'starting' })
+  assert.deepEqual(f.calls, ['launch dev-a', 'start'])
+})
+test('VM があれば起動しない', async () => {
+  for (const [state, want] of [['pending', 'starting'], ['running', 'running']] as const) {
+    const f = fake({ vms: vm(state), proxy: { state: 'running', ip: '1.1.1.1' }, record: '1.1.1.1' })
+    assert.deepEqual(await openEnv(f.cloud, 'dev-a'), { vm: want, proxy: 'running' })
+    assert.deepEqual(f.calls, [])
+  }
+})
+test('前の VM の終了の途中は、起動も proxy の操作もせずに待つ', async () => {
+  const f = fake({ vms: vm('shutting-down') })
+  assert.deepEqual(await openEnv(f.cloud, 'dev-a'), { vm: 'ending', proxy: 'idle' })
+  assert.deepEqual(f.calls, [])
+})
+test('IP が使用中なら、待ちとして返し、proxy に触らない', async () => {
+  const f = fake({ launchError: err('InvalidIPAddress.InUse') })
+  assert.deepEqual(await openEnv(f.cloud, 'dev-a'), { vm: 'ending', proxy: 'idle' })
+  assert.deepEqual(f.calls, ['launch dev-a'])
+})
+test('ほかの起動の失敗は知らせ、proxy を起動しない', async () => {
+  const f = fake({ launchError: err('InsufficientInstanceCapacity') })
+  await assert.rejects(openEnv(f.cloud, 'dev-a'), { name: 'InsufficientInstanceCapacity' })
+  assert.deepEqual(f.calls, ['launch dev-a'])
+})
+test('proxy の停止の途中は待つ', async () => {
+  const seen = fake({ vms: vm('running'), proxy: { state: 'stopping', ip: '1.1.1.1' } })
+  assert.equal((await openEnv(seen.cloud, 'dev-a')).proxy, 'stopping')
+  assert.deepEqual(seen.calls, [])
+  const raced = fake({ vms: vm('running'), startError: err('IncorrectInstanceState') })
+  assert.equal((await openEnv(raced.cloud, 'dev-a')).proxy, 'stopping')
+})
+test('名前が古ければ、今の IP に書き換える。IP が決まるまでは書かない', async () => {
+  const f = fake({ vms: vm('pending'), proxy: { state: 'pending', ip: '2.2.2.2' }, record: '1.1.1.1' })
+  assert.equal((await openEnv(f.cloud, 'dev-a')).proxy, 'starting')
+  assert.deepEqual(f.calls, ['record 2.2.2.2'])
+  const none = fake({ vms: vm('pending'), proxy: { state: 'pending' } })
+  assert.equal((await openEnv(none.cloud, 'dev-a')).proxy, 'starting')
+  assert.deepEqual(none.calls, [])
+})
+test('終了の途中の VM と新しい VM が並ぶときは、新しい方の状態を返す', async () => {
+  const f = fake({ vms: [...vm('shutting-down'), { id: 'i-2', state: 'pending' }] })
+  assert.equal(await vmState(f.cloud, 'dev-a'), 'starting')
+  assert.deepEqual(await stopEnv(f.cloud, 'dev-a'), ['i-2'])
+})
+test('VM がなければ、終了は何もしない', async () => {
+  const f = fake()
+  assert.deepEqual(await stopEnv(f.cloud, 'dev-a'), [])
+  assert.deepEqual(f.calls, [])
+})

@@ -1,0 +1,26 @@
+{
+  "app": "npx tsx bin/poc.ts",
+  "context": {
+    "gekko:users": "dev-a=10.18.1.11,dev-b=10.18.1.12",
+    "gekko:accessTokenMinutes": 60,
+    "gekko:inferenceConnector": "bedrock-runtime",
+    "gekko:primaryModel": "jp.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "gekko:fallbackModel": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "gekko:codexModel": "openai.gpt-oss-120b",
+    "gekko:codexConnector": "bedrock-mantle",
+    "gekko:blockedSub": "",
+    "gekko:githubProvider": "gekko18-github",
+    "gekko:githubTools": "get_me,create_pull_request",
+    "gekko:githubRepos": "gekko-18-org/sample-app",
+    "gekko:awsMcpService": "aws-mcp",
+    "gekko:awsMcpRegion": "ap-northeast-1",
+    "gekko:forbidAwsRunScript": "false",
+    "gekko:instanceType": "t3a.small",
+    "gekko:spot": "true",
+    "gekko:vmImage": "baked",
+    "gekko:idleTimeoutMinutes": 30,
+    "gekko:domain": "gekko18.mahitotsu.com",
+    "gekko:hostedZone": "mahitotsu.com",
+    "@aws-cdk/core:defaultCrossStackReferences": "strong"
+  }
+}

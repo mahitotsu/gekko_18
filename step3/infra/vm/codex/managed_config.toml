@@ -1,0 +1,16 @@
+# Codex の管理設定（root の所有。利用者の ~/.codex/config.toml と CLI の --config より優先される）。
+# 経路は Claude Code と同じ。LLM は 127.0.0.1:4259、MCP は 127.0.0.1:4260 のトークンプロキシを通る（設計書 4-11）
+model = "openai.gpt-oss-120b"
+model_reasoning_effort = "medium"
+model_provider = "gekko"   # 定義は requirements.toml
+web_search = "disabled"
+check_for_update_on_startup = false
+
+[mcp_servers.gekko]
+url = "http://127.0.0.1:4260/mcp"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
