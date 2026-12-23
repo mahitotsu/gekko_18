@@ -6,17 +6,17 @@
 - **進め方:** 統制の層を段階ごとに足し、各段階で「守れること」と「防げないこと」を確かめる。防げないことの一覧のうち、求める環境に要るものを選び、次の段階で層を足す。
 - **何を実現するか:** [docs/concept.md](docs/concept.md) に、求める環境の要件と、実現しないことを書く。次の段階で何を作るかを選ぶときに読む。
 - **どう統制するか:** [docs/principles.md](docs/principles.md) に、AI の操作を「止める」「任せる」「記録する」に分ける原則を書く。設計で個々の操作の扱いを決めるときに読む。
-- **今の段階:** 段階 1（EC2 → AgentCore Gateway → AgentCore Identity）の設計、検証計画、CDK を作り、PoC の 54 ケースを測り終えた。結果は [段階 1 の PoC の結果](step1/docs/poc-results.md) にある。
+- **今の段階:** 段階 1（トークンの隠蔽と利用者の隔離）と段階 2（すぐ使い始められる入口）を作り、合否を決めるケースを測り終えた。次は段階 3（出口の制限）で、まだ始めていない。
 
 ## 段階
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
 | step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
-| step2 | すぐ使い始められる入口。VM の動的な起動、起動の待ちの短縮、claude.ai から使う MCP apps | 計画を書いた。未着手 | [検証計画](step2/docs/poc-plan.md) |
+| step2 | すぐ使い始められる入口。ランディングページ、VM の動的な起動、起動の待ちの短縮、Codex | PoC を測り終えた | [設計書](step2/docs/blueprint.md)、[検証計画](step2/docs/poc-plan.md)、[結果](step2/docs/poc-results.md)、[CDK](step2/infra/README.md) |
 | step3 | 外への出口の制限と、git の認証情報の切り離し | 未着手。要件は [コンセプトと要件](docs/concept.md) にある | [検討材料](step3/docs/options.md) |
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。
 - `step1/`、`step2/`…: 段階ごとの文書（`docs/`）と CDK（`infra/`）。次の段階は、前の段階を写してから足す。
-- `entry-poc/`: claude.ai を開発環境の入口にする、小さな PoC。段階 2 で取り込む。[結果と手順](entry-poc/README.md)。
+- `entry-poc/`: claude.ai を開発環境の入口にする、小さな PoC。段階 2 の入口はランディングページに替えたので、取り込んでいない。[結果と手順](entry-poc/README.md)。
 - `archive/`: Strands Box と インターフェイス型の VPC エンドポイント を前提にした初版の設計、検証計画、事前確認の記録、CDK。履歴として残していて、今の文書からは参照しない。
