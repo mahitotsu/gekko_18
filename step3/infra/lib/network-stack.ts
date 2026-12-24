@@ -17,15 +17,6 @@ export interface NetworkStackProps extends StackProps {
 }
 
 /**
- * 利用者ごとに、VM のロールと EFS のアクセスポイントをここで作る。
- * ロールは、EFS のポリシーと循環しないように、ここに置く。
- */
-export interface UserBase {
-  readonly role: iam.Role;
-  readonly accessPoint: efs.AccessPoint;
-}
-
-/**
  * VPC（proxy と EFS のサブネットと、VM だけのサブネット）、DNS Firewall、EFS、ソフトの置き場の S3（設計書 4-5）。
  * VM は、起動時に自動で割り当てる公開 IP でインターネットに出る。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、
  * 時間で課金されるので置かない。Gateway の呼び出し元を VPC に限る（aws:SourceVpce）のも、この理由で見送る。
@@ -37,7 +28,6 @@ export class NetworkStack extends Stack {
   readonly artifactBucket: s3.Bucket;
   /** proxy の EC2 のセキュリティグループ。VM は、ここからの 80 だけを受ける（設計書 4-5）。 */
   readonly proxySg: ec2.SecurityGroup;
-  readonly users: Record<string, UserBase> = {};
 
   constructor(scope: Construct, id: string, props: NetworkStackProps) {
     super(scope, id, props);
@@ -77,6 +67,7 @@ export class NetworkStack extends Stack {
       name: `${cfg.prefix}-allow`,
       domains: [
         'amazonaws.com', '*.amazonaws.com', '*.compute.internal',
+        `*.${cfg.vmZone}`, // proxy の nginx が VM の IP を引く
         'amazoncognito.com', '*.amazoncognito.com', // サインインとトークンの取り直し
         'api.aws', '*.api.aws', // AWS の新しい形のエンドポイント
         'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
@@ -130,18 +121,19 @@ export class NetworkStack extends Stack {
       sources: [s3deploy.Source.asset(path.join(import.meta.dirname, '..', 'vm'))],
       prune: true,
     });
-    // proxy の EC2 が起動のたびに取る設定。VM の振り分け先は、利用者ごとの固定の IP を書き込む
+    // proxy の EC2 が起動のたびに取る設定。利用者の一覧は入れない（VM の IP は、nginx がプライベートゾーンで引く）
     const proxyFile = (name: string) => readFileSync(path.join(import.meta.dirname, '..', 'proxy', name), 'utf8');
-    const vmMap = cfg.users.map((u) => `    ${u}.${cfg.domain} ${cfg.vmIps[u]};`).join('\n');
+    const nginxConf = proxyFile('nginx.conf').replaceAll('@DOMAIN_RE@', cfg.domain.replaceAll('.', '\\.')).replaceAll('@VM_ZONE@', cfg.vmZone);
+    if (/@[A-Z_]+@/.test(nginxConf)) throw new Error('proxy/nginx.conf has an unknown placeholder');
     new s3deploy.BucketDeployment(this, 'ProxyFiles', {
       destinationBucket: this.artifactBucket,
       destinationKeyPrefix: 'proxy/',
-      sources: [s3deploy.Source.data('nginx.conf', proxyFile('nginx.conf').replace('__VM_MAP__', vmMap)),
+      sources: [s3deploy.Source.data('nginx.conf', nginxConf),
         s3deploy.Source.data('start.sh', proxyFile('start.sh'))],
       prune: true,
     });
 
-    // --- EFS: ファイルシステムのポリシーで IAM を必須にし、利用者ごとのロールに自分のアクセスポイントだけを許す
+    // --- EFS: ファイルシステムのポリシーで IAM を必須にする。アクセスポイントとロールは、登録用の Lambda が 1 人ずつ作る（Users スタック）
     const efsSg = new ec2.SecurityGroup(this, 'EfsSg', { vpc: this.vpc, allowAllOutbound: false, description: 'EFS mount targets' });
     efsSg.addIngressRule(ec2.Peer.ipv4(this.vpc.vpcCidrBlock), ec2.Port.tcp(2049), 'NFS from the VPC');
     this.fileSystem = new efs.FileSystem(this, 'Work', {
@@ -164,34 +156,6 @@ export class NetworkStack extends Stack {
     // 自動バックアップは使わない。1 日 1 回で、push していない直前の変更には効かず、復元には管理者の操作が要る（設計書 9 章）。
     // プロパティを消すだけでは前の設定が残りうるので、無効を明示する
     (this.fileSystem.node.defaultChild as efs.CfnFileSystem).backupPolicy = { status: 'DISABLED' };
-
-    for (const user of cfg.users) {
-      const accessPoint = this.fileSystem.addAccessPoint(`Ap-${user}`, {
-        path: `/users/${user}`,
-        posixUser: { uid: '2000', gid: '2000' },
-        createAcl: { ownerUid: '2000', ownerGid: '2000', permissions: '750' },
-      });
-      const role = new iam.Role(this, `VmRole-${user}`, {
-        assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
-        description: `VM role of ${user}. SSM, logs, and EFS only. No Bedrock or other AWS permissions.`,
-      });
-      // 管理者が SSM で入るための最小の権限。AWS 管理ポリシー AmazonSSMManagedInstanceCore は、アカウントのすべての
-      // SSM パラメーターの読み取りを許すので使わない。ロールの認証情報は AI も IMDS から読める（C31、C51）
-      role.addToPolicy(new iam.PolicyStatement({
-        actions: ['ssm:UpdateInstanceInformation', 'ssmmessages:CreateControlChannel', 'ssmmessages:CreateDataChannel',
-          'ssmmessages:OpenControlChannel', 'ssmmessages:OpenDataChannel'],
-        resources: ['*'],
-      }));
-      role.addToPolicy(new iam.PolicyStatement({
-        actions: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite'],
-        resources: [this.fileSystem.fileSystemArn],
-        conditions: { StringEquals: { 'elasticfilesystem:AccessPointArn': accessPoint.accessPointArn } },
-      }));
-      this.users[user] = { role, accessPoint };
-      acknowledge(role, [
-        { id: 'AwsSolutions-IAM5', reason: 'SSM のセッションの API はリソースで絞れない。devenv スタックで、自分の SSM パラメーターと S3 の接頭辞に限って足す' },
-      ]);
-    }
 
     new CfnOutput(this, 'ArtifactBucketName', { value: this.artifactBucket.bucketName });
 

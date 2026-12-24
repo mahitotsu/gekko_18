@@ -3,7 +3,7 @@
 EC2 が terminated になったイベントで呼ばれる。PoC の VM（タグ project=gekko18-poc と Owner）なら、次の 2 つをする。
 片方が失敗しても、もう片方は試す。どちらも何度しても同じ結果になるので、失敗したら例外にして EventBridge にやり直させる。
 
-1. 失効: Owner（Cognito のユーザー名）から、利用者を作るときに SSM に書いた所有者の sub を引き、
+1. 失効: Owner（Cognito のユーザー名）から、登録のときに SSM に書いた所有者の sub を引き、
    AdminUserGlobalSignOut で、その利用者のリフレッシュトークンをすべて失効させる。
    発行済みのアクセストークンは、期限まで残る（C38）。トークンそのものは扱わない。
 2. proxy の停止: 起動中と実行中の VM が 1 台もなければ、proxy の EC2 を止め、名前を文書用の IP に向ける。
@@ -33,7 +33,7 @@ def _instances(filters: dict[str, list[str]]) -> list[dict]:
 
 
 def revoke(owner: str) -> str:
-    sub = ssm.get_parameter(Name=f"{PARAM_PREFIX}/{owner}/owner-sub")["Parameter"]["Value"]
+    sub = ssm.get_parameter(Name=f"{PARAM_PREFIX}/users/{owner}/owner-sub")["Parameter"]["Value"]
     # 利用者は sub で特定する。ユーザー名は作り直すと別人でも同じ値になるので、タグの値をそのまま使わない。
     # Username に sub を直接渡せるのはプールの設定による（API リファレンス）ので、sub で今のユーザー名を引いてから呼ぶ
     users = idp.list_users(UserPoolId=POOL_ID, Filter=f'sub = "{sub}"', Limit=1)["Users"]

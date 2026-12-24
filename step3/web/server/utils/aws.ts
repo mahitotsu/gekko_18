@@ -48,12 +48,16 @@ export function awsCloud(cfg: AwsConfig): Cloud {
       return found.map(i => ({ id: i.InstanceId!, state: i.State!.Name! }))
     },
     async launch(user) {
-      const p = JSON.parse(await param(`${cfg.paramPrefix}/${user}/launch`) ?? '{}')
+      // 1 人ずつの値は、登録用の Lambda が書く。登録を消した利用者は、サインインが残っていても起動できない
+      const [common, own] = await Promise.all([param(`${cfg.paramPrefix}/common`), param(`${cfg.paramPrefix}/users/${user}/config`)])
+      if (!common || !own) throw Object.assign(new Error(`${user} は登録されていない`), { name: 'NotRegistered' })
+      const p = { ...JSON.parse(common), ...JSON.parse(own) }
       const Tags = [{ Key: 'project', Value: cfg.project }, { Key: 'Owner', Value: user }, { Key: 'Name', Value: `gekko18-${user}` }]
       const r = await ec2.send(new RunInstancesCommand({
         MinCount: 1,
         MaxCount: 1,
         LaunchTemplate: { LaunchTemplateId: p.template_id, Version: '$Latest' },
+        IamInstanceProfile: { Name: p.instance_profile },
         NetworkInterfaces: [{ DeviceIndex: 0, SubnetId: p.subnet_id, PrivateIpAddress: p.private_ip, Groups: [p.sg_id], AssociatePublicIpAddress: true }],
         TagSpecifications: [{ ResourceType: 'instance', Tags }, { ResourceType: 'volume', Tags }],
       }))

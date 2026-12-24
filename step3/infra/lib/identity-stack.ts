@@ -20,7 +20,7 @@ export interface IdentityStackProps extends StackProps {
 /**
  * Cognito のユーザープール（Essentials）。PoC では MFA を付けない（トークンが出ることを確かめる段階のため）。
  * - リソースサーバー gateway（スコープ invoke）: Gateway を呼ぶトークンに要る。Gateway の受け入れ条件。
- * 開発者の web クライアントは、CloudFront の URL が要るので devenv スタックで作る。
+ * 開発者の web クライアントは、登録用の Lambda（Users スタック）が 1 人ずつ作る。
  * VM の終了時の Lambda（EC2 の terminated のイベントで、トークンの失効と、最後の VM なら proxy の停止）もここに置く（設計書 5 章）。
  */
 export class IdentityStack extends Stack {
@@ -28,6 +28,8 @@ export class IdentityStack extends Stack {
   readonly domainUrl: string;
   readonly discoveryUrl: string;
   readonly gatewayScope: string;
+  /** サインイン画面のスタイル。1 プールに 20 個までなので、全員で共有する。 */
+  readonly brandingId: string;
   readonly gatewayResource: cognito.UserPoolResourceServer;
 
   constructor(scope: Construct, id: string, props: IdentityStackProps) {
@@ -72,7 +74,7 @@ export class IdentityStack extends Stack {
     revoke.addToRolePolicy(new iam.PolicyStatement({ actions: ['ec2:DescribeInstances'], resources: ['*'] }));
     revoke.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'],
-      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/*/owner-sub`],
+      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/users/*/owner-sub`],
     }));
     revoke.addToRolePolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminUserGlobalSignOut'],
@@ -112,10 +114,11 @@ export class IdentityStack extends Stack {
       accessTokenValidity: Duration.minutes(5),
       refreshTokenValidity: Duration.hours(1),
     });
-    new cognito.CfnManagedLoginBranding(this, 'LandingBranding', {
+    // このスタイルは、開発者の web クライアントも共有する（登録用の Lambda が割り当てる）
+    const branding = new cognito.CfnManagedLoginBranding(this, 'LandingBranding', {
       userPoolId: this.userPool.userPoolId, clientId: landingClient.userPoolClientId, useCognitoProvidedValues: true,
     });
-    // 利用者名に _ は使えないので、利用者の設定（<prefix>/<user>/config）と重ならない
+    this.brandingId = branding.attrManagedLoginBrandingId;
     new ssm.StringParameter(this, 'LandingConfig', {
       parameterName: `${cfg.paramPrefix}/_landing/config`,
       stringValue: this.toJsonString({

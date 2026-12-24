@@ -141,7 +141,7 @@ UNIT`,
     const allow = (actions: string[], resources: string[], conditions?: Record<string, Record<string, unknown>>) =>
       web.addToRolePolicy(new iam.PolicyStatement({ actions, resources, conditions }));
     allow(['ec2:DescribeInstances'], ['*']);
-    allow(['ssm:GetParameter'], ['launch', 'owner-sub'].map((n) => param(`${cfg.paramPrefix}/*/${n}`)));
+    allow(['ssm:GetParameter'], ['/common', '/users/*/config', '/users/*/owner-sub'].map((n) => param(`${cfg.paramPrefix}${n}`)));
     // Web サイトの設定と、セッションの Cookie を封じる鍵（なければ Web function が作る。AWS 管理の aws/ssm キーで暗号化）
     allow(['ssm:GetParameter'], [param(`${cfg.paramPrefix}/_landing/*`)]);
     allow(['ssm:PutParameter'], [param(`${cfg.paramPrefix}/_landing/session-key`)]);
@@ -159,7 +159,8 @@ UNIT`,
     allow(['ssm:GetParameters'], [param(VM_AMI_PARAM)]);
     allow(['ec2:CreateTags'], [ec2Arn('instance/*'), ec2Arn('volume/*'), ec2Arn('network-interface/*')],
       { StringEquals: { 'ec2:CreateAction': 'RunInstances' } });
-    allow(['iam:PassRole'], Object.values(network.users).map((u) => u.role.roleArn),
+    // 登録用の Lambda が作った VM のロールだけ
+    allow(['iam:PassRole'], [`arn:aws:iam::${this.account}:role/${cfg.prefix}/vm/*`],
       { StringEquals: { 'iam:PassedToService': 'ec2.amazonaws.com' } });
     allow(['route53:ListResourceRecordSets'], [zone.hostedZoneArn]);
     web.addToRolePolicy(proxyRecordWrite(zone, cfg.proxyName));

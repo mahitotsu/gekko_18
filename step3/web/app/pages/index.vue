@@ -1,13 +1,20 @@
 <script setup lang="ts">
-const labels = { none: 'VM はありません。', starting: 'VM を起動しています。', running: 'VM が動いています。', ending: 'VM を終了しています。' }
-const env = ref<{ user: string, vm: keyof typeof labels, consentUrl: string | null }>()
+const labels = { none: 'VM はありません。', starting: 'VM を起動しています。', running: 'VM は起動しました。中で準備をしています。', ready: '開発環境を使えます。', ending: 'VM を終了しています。' }
+type Vm = 'none' | 'starting' | 'running' | 'ending'
+const env = ref<{ user: string, vm: Vm, consentUrl: string | null }>()
+// EC2 が動き出しても、中の準備が済むまでは使えない。エディターまで届いて初めて「使えます」と出す
+const ready = ref(false)
+const state = computed(() => env.value && (env.value.vm === 'running' && ready.value ? 'ready' : env.value.vm))
 const stopping = ref(false)
 const error = ref('')
 
 async function refresh() {
   try {
-    env.value = await $fetch('/api/env')
+    const now = await $fetch<{ user: string, vm: Vm, consentUrl: string | null }>('/api/env')
+    if (now.vm !== 'running') ready.value = false
+    env.value = now
     error.value = ''
+    if (now.vm === 'running' && !ready.value) ready.value = await reachable(`https://${now.user}.${location.host}/`)
   }
   catch (e) {
     if ((e as { statusCode?: number }).statusCode === 401) location.replace('/signin')
@@ -29,9 +36,16 @@ async function stop() {
   }
   stopping.value = false
 }
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => { refresh(); timer = setInterval(refresh, 10000) })
-onUnmounted(() => clearInterval(timer))
+let timer: ReturnType<typeof setTimeout> | undefined
+let left = false
+// 使えるようになるのを待つ間は、短い間隔で見る
+async function watchEnv() {
+  await refresh()
+  const waiting = state.value === 'starting' || state.value === 'running' || state.value === 'ending'
+  if (!left) timer = setTimeout(watchEnv, waiting ? 3000 : 10000)
+}
+onMounted(watchEnv)
+onUnmounted(() => { left = true; clearTimeout(timer) })
 </script>
 
 <template>
@@ -39,7 +53,7 @@ onUnmounted(() => clearInterval(timer))
     <header><h1>gekko18 開発環境</h1><a href="/signout" class="muted">サインアウト</a></header>
     <section>
       <h2>自分の環境</h2>
-      <p id="state">{{ env ? `${env.user}: ${labels[env.vm]}` : '状態を確かめています。' }}</p>
+      <p id="state">{{ env ? `${env.user}: ${labels[state!]}` : '状態を確かめています。' }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="actions">
         <a id="open" class="button primary" href="/open" target="_blank" rel="noopener">開く</a>

@@ -49,7 +49,7 @@ export function requireOwnOrigin(event: H3Event): void {
 export async function ownerOf(claims: Record<string, unknown>, readParam: (name: string) => Promise<string | undefined> = param): Promise<string | undefined> {
   const user = claims['cognito:username']
   if (typeof user !== 'string' || !USER_RE.test(user) || typeof claims.sub !== 'string') return undefined
-  const owner = await readParam(`${config().paramPrefix}/${user}/owner-sub`)
+  const owner = await readParam(`${config().paramPrefix}/users/${user}/owner-sub`)
   if (!owner) return undefined
   const [a, b] = [Buffer.from(claims.sub), Buffer.from(owner)]
   return a.length === b.length && timingSafeEqual(a, b) ? user : undefined

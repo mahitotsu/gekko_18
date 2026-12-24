@@ -13,7 +13,7 @@ test('Web サイト自身の Origin だけを受ける', () => {
     assert.throws(() => requireOwnOrigin(event(bad)), { statusCode: 403 })
 })
 test('記録した sub と一致する利用者だけが所有者になる', async () => {
-  const read = async (n: string) => (n === '/x/dev-a/owner-sub' ? 'sub-a' : undefined)
+  const read = async (n: string) => (n === '/x/users/dev-a/owner-sub' ? 'sub-a' : undefined)
   assert.equal(await ownerOf({ 'cognito:username': 'dev-a', 'sub': 'sub-a' }, read), 'dev-a')
   assert.equal(await ownerOf({ 'cognito:username': 'dev-a', 'sub': 'sub-b' }, read), undefined)
   assert.equal(await ownerOf({ 'cognito:username': 'dev-c', 'sub': 'sub-a' }, read), undefined)

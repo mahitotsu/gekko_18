@@ -21,8 +21,8 @@ export interface Cloud {
   setProxyRecord(ip: string): Promise<void>
 }
 
-/** none: ない。starting: 起動中。running: 動いている。ending: 前の VM が終わるのを待っている。 */
-export type VmState = 'none' | 'starting' | 'running' | 'ending'
+/** none: ない。starting: 起動中。running: 動いている。ending: 前の VM が終わるのを待っている。registering: 登録した直後で、ロールが EC2 に届くのを待っている。 */
+export type VmState = 'none' | 'starting' | 'running' | 'ending' | 'registering'
 /** idle: VM がまだないので触らない。starting: 起動中。stopping: 止まりきるのを待っている。running: 動いていて、名前も今の IP を指す。 */
 export type ProxyState = 'idle' | 'starting' | 'stopping' | 'running'
 export interface EnvState { vm: VmState, proxy: ProxyState }
@@ -46,6 +46,8 @@ async function openVm(cloud: Cloud, user: string): Promise<VmState> {
   catch (e) {
     // 同じ IP の VM は 2 台作れない。前の VM が IP を手放す前か、もう 1 つのタブが先に起動したとき。次の回に見直す
     if (errorName(e) === 'InvalidIPAddress.InUse') return 'ending'
+    // 登録の直後は、作ったロールを EC2 がまだ知らないことがある。次の回に見直す
+    if (errorName(e) === 'InvalidParameterValue' && /Invalid IAM Instance Profile/.test((e as Error).message)) return 'registering'
     throw e
   }
 }
@@ -80,9 +82,14 @@ export async function openEnv(cloud: Cloud, user: string): Promise<EnvState> {
   return { vm, proxy }
 }
 
-export async function stopEnv(cloud: Cloud, user: string): Promise<string[]> {
-  const ids = (await cloud.vms(user)).filter(v => v.state !== 'shutting-down').map(v => v.id)
-  if (ids.length) await cloud.terminate(ids)
+export async function stopEnv(cloud: Cloud, user: string, wait = () => new Promise<void>(r => setTimeout(r, 500))): Promise<string[]> {
+  const alive = async () => (await cloud.vms(user)).filter(v => v.state !== 'shutting-down').map(v => v.id)
+  const ids = await alive()
+  if (ids.length) {
+    await cloud.terminate(ids)
+    // 終了を頼んだ直後は、まだ running と答えることがある。すぐ「開く」と終わりかけの VM を使えると見なすので、見えるまで待つ
+    for (let i = 0; i < 10 && (await alive()).some(id => ids.includes(id)); i++) await wait()
+  }
   console.log(JSON.stringify({ action: 'stop', user, instances: ids }))
   return ids
 }

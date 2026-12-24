@@ -1,6 +1,7 @@
 #!/bin/bash
 # VM の起動時に root で 1 回動く（user data から呼ぶ）。設計書の 4-2〜4-4、4-10〜4-12、5 章を VM の中に作る。
-# 入力（環境変数）: GEKKO_USER, GEKKO_REGION, GEKKO_PARAM, GEKKO_OWNER_SUB_PARAM, GEKKO_GATEWAY_PARAMS, GEKKO_BUCKET
+# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET
+# 誰の環境かは、起動した Web function が付けた Owner タグを、インスタンスメタデータから読む。
 # ソフトは AMI に焼いてある（vm/bake.sh、Image Builder）。焼いていない AMI なら、先に bake.sh を動かす。
 # 段階ごとに GEKKO_TS の行で時刻を出す（起動の待ちの内訳を測るため）。
 set -euxo pipefail
@@ -10,17 +11,32 @@ VM=/opt/gekko/vm
 export AWS_DEFAULT_REGION=$GEKKO_REGION
 
 retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
-# 設定のパラメーターは VM と並行して作られ、所有者の sub は利用者を作るまでできない。VM はその前に起動しうるので、長く待つ
-wait_long() { for i in $(seq 1 270); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
-# ---- 設定（devenv と gateway のスタックが SSM に置く）
-CONF=$(wait_long param "$GEKKO_PARAM")
-# 所有者の sub は、scripts/create-test-users.sh が利用者を作るときに書く（設計書 4-2）
-OWNER_SUB=$(wait_long param "$GEKKO_OWNER_SUB_PARAM")
-INFERENCE_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/inference-url")
-MCP_URL=$(retry param "$GEKKO_GATEWAY_PARAMS/mcp-url")
+# ---- 誰の環境か。違う値を読んでも、ロールが他人の設定と EFS を拒む
+owner_tag() {
+  local token
+  token=$(curl -sf -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300') &&
+    curl -sf -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/tags/instance/Owner
+}
+GEKKO_USER=$(retry owner_tag)
+[[ $GEKKO_USER =~ ^[a-z][a-z0-9-]*$ ]]
+
+# ---- 設定。共通の分は Users スタックが、1 人ずつの分と所有者の sub は登録用の Lambda が SSM に置く。1 人ずつの値を優先する
+COMMON=$(retry param "$GEKKO_PARAMS/common")
+OWN=$(retry param "$GEKKO_PARAMS/users/$GEKKO_USER/config")
+CONF=$(python3 - "$COMMON" "$OWN" <<'PY'
+import json, sys
+c = {**json.loads(sys.argv[1]), **json.loads(sys.argv[2])}
+c["site_url"] = f"https://{c['user']}.{c['domain']}"
+c["web_origin"] = f"https://{c['domain']}"
+print(json.dumps(c))
+PY
+)
+OWNER_SUB=$(retry param "$GEKKO_PARAMS/users/$GEKKO_USER/owner-sub")
+INFERENCE_URL=$(retry param "$GEKKO_PARAMS/gateway/inference-url")
+MCP_URL=$(retry param "$GEKKO_PARAMS/gateway/mcp-url")
 c() { echo "$CONF" | json "$1"; }
 ts config
 
@@ -47,7 +63,22 @@ ts efs
 # ---- 開発者の code-server の設定
 # code-server の端末で、選択した文字をクリップボードに写す（Claude Code の CLI の出力を持ち出すため）
 install -d -o dev -g dev /home/dev/.local /home/dev/.local/share /home/dev/.local/share/code-server /home/dev/.local/share/code-server/Machine
-install -o dev -g dev -m 644 $VM/code-server/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
+# 誰の環境かを見分けられるように、タブの題名に利用者名を出し、画面の上の帯を利用者ごとの色にする。端末のプロンプトにも出す。
+# 表示だけで、守りには使わない（dev は変えられる）
+hostnamectl set-hostname "$GEKKO_USER"
+python3 - "$GEKKO_USER" $VM/code-server/machine-settings.json <<'PY' > /run/machine-settings.json
+import colorsys, hashlib, json, sys
+user, path = sys.argv[1:]
+hue = int(hashlib.sha256(user.encode()).hexdigest(), 16) % 360
+color = "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(hue / 360, 0.3, 0.6))
+s = json.load(open(path))
+s["window.title"] = user + "${separator}${dirty}${activeEditorShort}${separator}gekko18"
+s["workbench.colorCustomizations"] = {
+    "titleBar.activeBackground": color, "titleBar.inactiveBackground": color,
+    "titleBar.activeForeground": "#ffffff", "titleBar.inactiveForeground": "#ffffffcc"}
+print(json.dumps(s, indent=2))
+PY
+install -o dev -g dev -m 644 /run/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
 
 # ---- 管理者の持ち物（C23）: Claude Code と Codex の接続先、Git フックの置き場所
 install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code /etc/codex

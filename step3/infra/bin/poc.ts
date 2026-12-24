@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// PoC 環境のアプリ。スタックの順番は Network → Cert（us-east-1）→ Front、Identity → Gateway → DevEnv（利用者ごと）。
+// PoC 環境のアプリ。スタックの順番は Network → Cert（us-east-1）→ Front、Identity → Gateway → Users。
 // 値は cdk.json の context（gekko:*）で変える。`-c gekko:xxx=...` で上書きできる。
 import { App, Tags, Validations } from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { NetworkStack } from '../lib/network-stack.js';
 import { IdentityStack } from '../lib/identity-stack.js';
 import { GatewayStack } from '../lib/gateway-stack.js';
-import { DevEnvStack } from '../lib/devenv-stack.js';
+import { UsersStack } from '../lib/users-stack.js';
 import { CertStack } from '../lib/cert-stack.js';
 import { FrontStack } from '../lib/front-stack.js';
 import { ImageStack } from '../lib/image-stack.js';
@@ -28,10 +28,9 @@ new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certi
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });
 const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity });
 
-for (const user of cfg.users) {
-  const dev = new DevEnvStack(app, `Gekko18Dev-${user}`, { env, cfg, user, network, identity });
-  dev.addStackDependency(gateway, 'VM は起動時に Gateway の URL を SSM から読む');
-}
+// 開発者の環境の共通の部品と、登録用の Lambda。開発者は scripts/user.sh で増やす
+const users = new UsersStack(app, 'Gekko18Users', { env, cfg, network, identity });
+users.addStackDependency(gateway, 'VM は起動時に Gateway の URL を SSM から読む');
 
 Tags.of(app).add('project', 'gekko18-poc');
 if (app.node.tryGetContext('gekko:nag') !== 'false') {

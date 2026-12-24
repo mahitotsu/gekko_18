@@ -7,7 +7,7 @@ C47 用（検証計画）: VM の外（手元の PC）で開発者としてサ�
 - 検証の担当者が、自分の端末で実行する。ブラウザでのサインインが要る。
 - 利用者の web クライアントに、戻り先 http://localhost:8765/callback が一時的に足してある。
   ふだんは足さない。C47 が終わったら外す。
-- AWS CLI の認証情報で、SSM の /gekko18/<利用者>/config と /gekko18/gateway/* を読める。
+- AWS CLI の認証情報で、SSM の /gekko18/common、/gekko18/users/<利用者>/config、 /gekko18/gateway/* を読める。
 
 使い方: scripts/call-gateway-from-outside.py [利用者]   （既定は dev-a）
 """
@@ -35,7 +35,7 @@ def param(name: str) -> str:
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-conf = json.loads(param(f"/gekko18/{USER}/config"))
+conf = {**json.loads(param("/gekko18/common")), **json.loads(param(f"/gekko18/users/{USER}/config"))}
 inference = urllib.parse.urlparse(param("/gekko18/gateway/inference-url"))
 mcp = urllib.parse.urlparse(param("/gekko18/gateway/mcp-url"))
 

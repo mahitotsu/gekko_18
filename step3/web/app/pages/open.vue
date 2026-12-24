@@ -11,19 +11,11 @@ let channel: BroadcastChannel | undefined
 
 function describe(s: State): string {
   if (s.vm === 'ending') return '前の VM が終わるのを待っています。'
+  if (s.vm === 'registering') return '登録が行き渡るのを待っています。5 分以上続くときは、管理者に知らせてください。'
   if (s.vm === 'starting') return 'VM を起動しています。'
   if (s.proxy === 'stopping') return '入口が止まるのを待っています。'
   if (s.proxy === 'starting') return '入口を起動しています。'
   return 'VM の中で準備をしています。'
-}
-// 開発者が実際に通る経路（CloudFront、proxy、VM）で、code-server が応えるかを確かめる
-async function reachable(url: string): Promise<boolean> {
-  try {
-    return (await fetch(`${url}_vm/health`, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(8000) })).ok
-  }
-  catch {
-    return false
-  }
 }
 async function run() {
   failed.value = false

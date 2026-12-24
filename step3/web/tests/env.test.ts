@@ -3,13 +3,14 @@ import { test } from 'node:test'
 import { openEnv, stopEnv, vmState, type Cloud, type Proxy, type Vm } from '../server/utils/env.ts'
 
 const err = (name: string) => Object.assign(new Error(name), { name })
-function fake(init: { vms?: Vm[], proxy?: Proxy, record?: string, launchError?: Error, startError?: Error } = {}) {
+function fake(init: { vms?: Vm[], proxy?: Proxy, record?: string, launchError?: Error, startError?: Error, lag?: number } = {}) {
   const calls: string[] = []
-  const s = { vms: init.vms ?? [], proxy: init.proxy ?? { state: 'stopped' }, record: init.record ?? '192.0.2.1' }
+  const s = { vms: init.vms ?? [], proxy: init.proxy ?? { state: 'stopped' }, record: init.record ?? '192.0.2.1', lag: undefined as number | undefined }
   const cloud: Cloud = {
-    vms: async () => s.vms,
+    // 終了を頼んだ後も、lag 回までは前の状態を返す
+    vms: async () => (s.lag === undefined || s.lag-- > 0 ? s.vms : s.vms.map(v => ({ ...v, state: 'shutting-down' }))),
     launch: async (u) => { calls.push(`launch ${u}`); if (init.launchError) throw init.launchError; s.vms = [{ id: 'i-new', state: 'pending' }]; return 'i-new' },
-    terminate: async (ids) => { calls.push(`terminate ${ids}`) },
+    terminate: async (ids) => { calls.push(`terminate ${ids}`); s.lag = init.lag ?? 0 },
     proxy: async () => s.proxy,
     startProxy: async () => { calls.push('start'); if (init.startError) throw init.startError },
     proxyRecord: async () => s.record,
@@ -41,6 +42,13 @@ test('IP が使用中なら、待ちとして返し、proxy に触らない', as
   assert.deepEqual(await openEnv(f.cloud, 'dev-a'), { vm: 'ending', proxy: 'idle' })
   assert.deepEqual(f.calls, ['launch dev-a'])
 })
+test('登録の直後でロールがまだ届いていなければ、待ちとして返し、proxy に触らない', async () => {
+  const invalid = (message: string) => Object.assign(new Error(message), { name: 'InvalidParameterValue' })
+  const f = fake({ launchError: invalid('Value (x) for parameter iamInstanceProfile.name is invalid. Invalid IAM Instance Profile name') })
+  assert.deepEqual(await openEnv(f.cloud, 'dev-c'), { vm: 'registering', proxy: 'idle' })
+  assert.deepEqual(f.calls, ['launch dev-c'])
+  await assert.rejects(openEnv(fake({ launchError: invalid('subnet') }).cloud, 'dev-c'), { name: 'InvalidParameterValue' })
+})
 test('ほかの起動の失敗は知らせ、proxy を起動しない', async () => {
   const f = fake({ launchError: err('InsufficientInstanceCapacity') })
   await assert.rejects(openEnv(f.cloud, 'dev-a'), { name: 'InsufficientInstanceCapacity' })
@@ -65,6 +73,16 @@ test('終了の途中の VM と新しい VM が並ぶときは、新しい方の
   const f = fake({ vms: [...vm('shutting-down'), { id: 'i-2', state: 'pending' }] })
   assert.equal(await vmState(f.cloud, 'dev-a'), 'starting')
   assert.deepEqual(await stopEnv(f.cloud, 'dev-a'), ['i-2'])
+})
+test('終了は、AWS が終了の途中と答えるまで待つ。いつまでも変わらなければ諦める', async () => {
+  let waits = 0
+  const f = fake({ vms: vm('running'), lag: 2 })
+  assert.deepEqual(await stopEnv(f.cloud, 'dev-a', async () => { waits++ }), ['i-1'])
+  assert.equal(waits, 2)
+  assert.equal(await vmState(f.cloud, 'dev-a'), 'ending')
+  waits = 0
+  await stopEnv(fake({ vms: vm('running'), lag: 99 }).cloud, 'dev-a', async () => { waits++ })
+  assert.equal(waits, 10)
 })
 test('VM がなければ、終了は何もしない', async () => {
   const f = fake()

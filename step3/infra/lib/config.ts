@@ -2,10 +2,6 @@ import { App } from 'aws-cdk-lib';
 
 /** cdk.json の context（gekko:*）から読む PoC の設定。 */
 export interface PocConfig {
-  /** Cognito のユーザー名。所有者の照合には、利用者を作るときに SSM に書く sub を使う。 */
-  readonly users: string[];
-  /** 利用者ごとの VM の private IP（VM だけのサブネット 10.18.1.0/24 の中）。context では gekko:users に <利用者>=<IP> で書く。 */
-  readonly vmIps: Record<string, string>;
   /** web クライアントのアクセストークンの有効期間（分）。C6 では 5 にする。 */
   readonly accessTokenMinutes: number;
   /** 推論用 Gateway の inference コネクター（bedrock-runtime など）。 */
@@ -49,6 +45,8 @@ export interface PocConfig {
   readonly hostedZone: string;
   /** proxy の EC2 の公開の名前。CloudFront のオリジン。Web function と終了時の Lambda が、今の IP に書き換える。 */
   readonly proxyName: string;
+  /** VM の名前を置くプライベートゾーン。proxy の nginx が <利用者>.<vmZone> を引く。 */
+  readonly vmZone: string;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -59,21 +57,13 @@ export function readConfig(app: App): PocConfig {
   const cfg = read(app);
   // code-server は 60 秒以下の値を受け付けず、起動に失敗する（そのまま VM も終了する）
   if (!(cfg.idleTimeoutMinutes >= 2)) throw new Error('gekko:idleTimeoutMinutes must be 2 or more');
-  const ips = Object.values(cfg.vmIps);
-  // .0〜.3 と .255 は AWS が使う
-  if (!ips.length || new Set(ips).size !== ips.length || !ips.every((ip) => /^10\.18\.1\.\d+$/.test(ip) && Number(ip.split('.')[3]) > 3 && Number(ip.split('.')[3]) < 255)) {
-    throw new Error('gekko:users must be <user>=<ip>,... with unique IPs in 10.18.1.4-10.18.1.254');
-  }
   return cfg;
 }
 
 function read(app: App): PocConfig {
   const get = (k: string, d = ''): string => String(app.node.tryGetContext(`gekko:${k}`) ?? d);
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
-  const users = list(get('users')).map((x) => x.split('=') as [string, string]);
   return {
-    users: users.map(([name]) => name),
-    vmIps: Object.fromEntries(users),
     accessTokenMinutes: Number(get('accessTokenMinutes', '60')),
     inferenceConnector: get('inferenceConnector', 'bedrock-runtime'),
     primaryModel: get('primaryModel'),
@@ -96,6 +86,7 @@ function read(app: App): PocConfig {
     hostedZone: get('hostedZone', 'mahitotsu.com'),
     // ワイルドカード *.<domain> の外に置く。中に置くと、レコードがないときに CloudFront 自身を指す
     proxyName: `gekko18-proxy.${get('hostedZone', 'mahitotsu.com')}`,
+    vmZone: 'vm.gekko18.internal',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };
