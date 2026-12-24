@@ -75,7 +75,9 @@ s = json.load(open(path))
 s["window.title"] = user + "${separator}${dirty}${activeEditorShort}${separator}gekko18"
 s["workbench.colorCustomizations"] = {
     "titleBar.activeBackground": color, "titleBar.inactiveBackground": color,
-    "titleBar.activeForeground": "#ffffff", "titleBar.inactiveForeground": "#ffffffcc"}
+    "titleBar.activeForeground": "#ffffff", "titleBar.inactiveForeground": "#ffffffcc",
+    # 「Restricted Mode」などの帯も同じ色の上に出るので、文字を白にする
+    "banner.background": color, "banner.foreground": "#ffffff", "banner.iconForeground": "#ffffff"}
 print(json.dumps(s, indent=2))
 PY
 install -o dev -g dev -m 644 /run/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
