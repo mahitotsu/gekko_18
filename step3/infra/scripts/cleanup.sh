@@ -1,65 +1,87 @@
 #!/bin/bash
-# スタックを消す前に、CloudFormation の外で Lambda が作ったものを片付ける（段階 2）。
-# - 起動の Lambda が起動した VM（タグ project=gekko18-poc と Owner）を終了する
-# - 中継の ASG を 0 台にする
-# - 登録の Lambda が作った Cloud Map のサービスと、中継の名前のレコード（gekko18-relay.<hostedZone>）を消す
-# これをしないと、Front スタックの削除が Cloud Map の名前空間で止まる。何度実行してもよい。
+# スタックを消す前に、CloudFormation の外にあるものを片付ける（段階 3）。段階 3 を終えるときだけ使う。
 #
-# 使い方: scripts/cleanup.sh
+#   scripts/cleanup.sh                    消すものの一覧を出すだけ。何も変えない
+#   scripts/cleanup.sh --yes              開発者を全員外し、VM と proxy が止まるのを待ち、SSM の記録を消す
+#   scripts/cleanup.sh --yes --with-ami   あわせて、VM の AMI とスナップショットも消す（作り直しに 20〜30 分かかる）
+#
+# 登録用の Lambda が作ったもの（ロール、アクセスポイント、クライアント、DNS のレコード）が残っていると、
+# スタックの削除が途中で止まる見込みなので、先に開発者を外す。途中で失敗したら、同じコマンドをもう一度実行する。
+# スタック、GitHub の OAuth アプリ、credential provider（gekko18-github）は消さない。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export AWS_DEFAULT_REGION=ap-northeast-1
-ctx() { node -e "console.log(require('./cdk.json').context['gekko:$1'])"; }
-ZONE_NAME=$(ctx hostedZone)
 
-echo "== VM を終了する"
-IDS=$(aws ec2 describe-instances \
-  --filters Name=tag:project,Values=gekko18-poc Name=tag-key,Values=Owner Name=instance-state-name,Values=pending,running,stopping,stopped \
-  --query 'Reservations[].Instances[].InstanceId' --output text)
-if [ -n "$IDS" ]; then
-  aws ec2 terminate-instances --instance-ids $IDS > /dev/null
-  aws ec2 wait instance-terminated --instance-ids $IDS
-  echo "終了した: $IDS"
-fi
-
-echo "== 中継を 0 台にする"
-if aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names gekko18-relay --query 'AutoScalingGroups[0]' --output text | grep -q gekko18-relay; then
-  aws autoscaling set-desired-capacity --auto-scaling-group-name gekko18-relay --desired-capacity 0
-fi
-
-echo "== Cloud Map のサービスを消す"
-NS=$(aws servicediscovery list-namespaces --query "Namespaces[?Name=='vm.gekko18.internal'].Id" --output text)
-if [ -n "$NS" ]; then
-  for sid in $(aws servicediscovery list-services --filters "Name=NAMESPACE_ID,Values=$NS,Condition=EQ" --query 'Services[].Id' --output text); do
-    for iid in $(aws servicediscovery list-instances --service-id "$sid" --query 'Instances[].Id' --output text); do
-      aws servicediscovery deregister-instance --service-id "$sid" --instance-id "$iid" > /dev/null
-    done
-    for i in $(seq 1 12); do aws servicediscovery delete-service --id "$sid" 2>/dev/null && break; sleep 5; done
-    echo "消した: $sid"
-  done
-fi
-
-echo "== 中継の名前のレコードを消す"
+YES= AMI=
+for a in "$@"; do
+  case $a in
+    --yes) YES=1 ;;
+    --with-ami) AMI=1 ;;
+    *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  esac
+done
+PARKED=192.0.2.1
+ZONE_NAME=$(node -p "require('./cdk.json').context['gekko:hostedZone']")
 ZONE=$(aws route53 list-hosted-zones-by-name --dns-name "$ZONE_NAME" --query 'HostedZones[0].Id' --output text)
-REC=$(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
-  --query "ResourceRecordSets[?Name=='gekko18-relay.$ZONE_NAME.' && Type=='A'] | [0]" --output json)
-if [ "$REC" != "null" ]; then
-  aws route53 change-resource-record-sets --hosted-zone-id "$ZONE" \
-    --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":$REC}]}" > /dev/null
-  echo "消した: gekko18-relay.$ZONE_NAME"
+
+vms() {
+  aws ec2 describe-instances --filters Name=tag:project,Values=gekko18-poc Name=tag-key,Values=Owner \
+    Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped \
+    --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text
+}
+proxy() {
+  aws ec2 describe-instances --filters Name=tag:project,Values=gekko18-poc Name=tag:gekko18-role,Values=proxy \
+    Name=instance-state-name,Values=pending,running,stopping,stopped \
+    --query 'Reservations[].Instances[].State.Name' --output text
+}
+record() {
+  aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
+    --query "ResourceRecordSets[?Name=='gekko18-proxy.$ZONE_NAME.' && Type=='A'].ResourceRecords[0].Value" --output text
+}
+params() { aws ssm get-parameters-by-path --path "$1" --recursive --query 'Parameters[].Name' --output text | tr '\t' '\n' | sed '/^$/d'; }
+amis() { aws ec2 describe-images --owners self --filters 'Name=name,Values=gekko18-vm-*' --query 'Images[].ImageId' --output text | tr '\t' '\n' | sed '/^$/d'; }
+
+USERS=$(params /gekko18/users | sed -n 's|^/gekko18/users/\([^/]*\)/.*|\1|p' | sort -u)
+echo "== 外す開発者";            echo "${USERS:-（なし）}"
+echo "== 終了する VM";           v=$(vms); echo "${v:-（なし）}"
+echo "== proxy の EC2 と名前";   echo "$(proxy) $(record)"
+echo "== 消す SSM の記録";       { params /gekko18/users | grep '/owner-sub$'; params /gekko18/_landing | grep '/session-key$'; } || true
+echo "== VM の AMI";             a=$(amis); echo "${a:-（なし）}"
+[ -n "$AMI" ] || echo "（AMI は残す。消すときは --with-ami を付ける）"
+if [ -z "$YES" ]; then
+  echo; echo "何も変えていない。消すときは --yes を付ける"
+  exit 0
 fi
-echo "== ランディングページのセッションの鍵を消す（起動の Lambda が作ったもの）"
-aws ssm delete-parameter --name /gekko18/_landing/session-key 2>/dev/null && echo "消した: /gekko18/_landing/session-key" || true
-echo "== Image Builder が作った AMI、スナップショット、イメージ、SSM の AMI の ID を消す"
-for img in $(aws imagebuilder list-image-build-versions --image-version-arn \
-    "arn:aws:imagebuilder:ap-northeast-1:$(aws sts get-caller-identity --query Account --output text):image/gekko18-vm/1.0.0" \
-    --query 'imageSummaryList[].arn' --output text 2>/dev/null); do
-  aws imagebuilder delete-image --image-build-version-arn "$img" > /dev/null && echo "消した: $img"
+
+echo; echo "== 開発者を外す"
+for u in $USERS; do
+  scripts/user.sh remove "$u"
 done
-for ami in $(aws ec2 describe-images --owners self --filters 'Name=name,Values=gekko18-vm-*' --query 'Images[].ImageId' --output text); do
-  snaps=$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
-  aws ec2 deregister-image --image-id "$ami" && echo "消した: $ami"
-  for s in $snaps; do aws ec2 delete-snapshot --snapshot-id "$s" && echo "消した: $s"; done
+
+echo "== VM が消え、proxy が止まり、名前が $PARKED に戻るのを待つ"
+for i in $(seq 1 60); do
+  [ -z "$(vms)" ] && [ "$(record)" = "$PARKED" ] && [[ "$(proxy)" =~ ^(stopped)?$ ]] && break
+  [ "$i" -lt 60 ] || { echo "10 分待っても終わらない。終了時の Lambda のログを見る" >&2; exit 1; }
+  sleep 10
 done
-aws ssm delete-parameter --name /imagebuilder/gekko18/vm-ami 2>/dev/null && echo "消した: /imagebuilder/gekko18/vm-ami" || true
-echo "片付けた。続けて cdk destroy でスタックを消す"
+
+echo "== SSM の記録を消す"
+for p in $(params /gekko18/users) $(params /gekko18/_landing | grep '/session-key$' || true); do
+  aws ssm delete-parameter --name "$p" && echo "消した: $p"
+done
+
+if [ -n "$AMI" ]; then
+  echo "== VM の AMI とスナップショットを消す"
+  ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+  for img in $(aws imagebuilder list-image-build-versions --query 'imageSummaryList[].arn' --output text \
+      --image-version-arn "arn:aws:imagebuilder:$AWS_DEFAULT_REGION:$ACCOUNT:image/gekko18-vm/1.0.0"); do
+    aws imagebuilder delete-image --image-build-version-arn "$img" > /dev/null && echo "消した: $img"
+  done
+  for ami in $(amis); do
+    snaps=$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
+    aws ec2 deregister-image --image-id "$ami" > /dev/null && echo "消した: $ami"
+    for s in $snaps; do aws ec2 delete-snapshot --snapshot-id "$s" && echo "消した: $s"; done
+  done
+  aws ssm delete-parameter --name /imagebuilder/gekko18/vm-ami && echo "消した: /imagebuilder/gekko18/vm-ami"
+fi
+echo "片付けた。続けて npx cdk destroy --all でスタックを消す"
