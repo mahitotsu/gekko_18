@@ -47,6 +47,8 @@ export interface PocConfig {
   readonly proxyName: string;
   /** VM の名前を置くプライベートゾーン。proxy の nginx が <利用者>.<vmZone> を引く。 */
   readonly vmZone: string;
+  /** VM から見た、出口の Squid の名前。2 段の名前にして、利用者名とぶつからないようにする。 */
+  readonly egressName: string;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -87,6 +89,7 @@ function read(app: App): PocConfig {
     // ワイルドカード *.<domain> の外に置く。中に置くと、レコードがないときに CloudFront 自身を指す
     proxyName: `gekko18-proxy.${get('hostedZone', 'mahitotsu.com')}`,
     vmZone: 'vm.gekko18.internal',
+    egressName: 'egress.proxy.vm.gekko18.internal',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

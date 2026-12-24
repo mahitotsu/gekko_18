@@ -3,9 +3,12 @@ import importlib.util
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True  # vm/ は S3 に配るので、__pycache__ を作らない
 with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -59,6 +62,31 @@ class AdaptResponses(unittest.TestCase):
         for line in (b"event: response.created\n", b"\n", b"data: [DONE]\n", b'data: {"item": {"type": "function_call", "name": "exec_command"}}\n'):
             self.assertEqual(tp._restore_calls(line, self.names).split(), json.dumps(json.loads(line[5:])).encode().join([b"data: ", b""]).split() if b"exec" in line else line.split())
         self.assertEqual(tp._adapt_responses(b"not json"), (b"not json", {}))
+
+
+class Connect(unittest.TestCase):
+    def test_gateway_is_reached_through_the_proxy(self):
+        """HTTPS_PROXY があれば、Gateway への通り道を proxy に頼む。"""
+        got = []
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            def serve():
+                c, _ = srv.accept()
+                with c:
+                    got.append(c.recv(4096).split(b"\r\n")[0])
+                    c.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            t = threading.Thread(target=serve)
+            t.start()
+            env = {"https_proxy": f"http://127.0.0.1:{srv.getsockname()[1]}", "no_proxy": "localhost,.s3.example.com"}
+            with mock.patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(OSError):  # 断られたら、502 になる例外
+                    tp._connect("gw.example.com", 443).request("GET", "/")
+                self.assertEqual(tp._connect("a.s3.example.com", 443).host, "a.s3.example.com")
+            t.join(5)
+        self.assertRegex(got[0], rb"^CONNECT gw\.example\.com:443 HTTP/1\.[01]$")
+
+    def test_without_a_proxy_it_connects_directly(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(tp._connect("gw.example.com", 443).host, "gw.example.com")
 
 
 if __name__ == "__main__":

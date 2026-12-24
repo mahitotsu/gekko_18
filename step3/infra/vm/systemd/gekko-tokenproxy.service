@@ -4,6 +4,7 @@ After=network-online.target
 [Service]
 User=tokenproxy
 Group=tokenproxy
+EnvironmentFile=/etc/gekko/proxy.env
 ExecStart=/usr/bin/python3 /usr/local/lib/gekko/tokenproxy.py
 Restart=always
 NoNewPrivileges=true

@@ -11,6 +11,7 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
 import { PocConfig } from './config.js';
+import { egressLists, squidDomains } from './egress.js';
 
 export interface NetworkStackProps extends StackProps {
   readonly cfg: PocConfig;
@@ -18,15 +19,15 @@ export interface NetworkStackProps extends StackProps {
 
 /**
  * VPC（proxy と EFS のサブネットと、VM だけのサブネット）、DNS Firewall、EFS、ソフトの置き場の S3（設計書 4-5）。
- * VM は、起動時に自動で割り当てる公開 IP でインターネットに出る。インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、
- * 時間で課金されるので置かない。Gateway の呼び出し元を VPC に限る（aws:SourceVpce）のも、この理由で見送る。
- * S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
+ * VM のサブネットには、インターネットへの経路がない。VM は、proxy の EC2 の Squid を通って、許可したホストにだけ出る（lib/egress.ts）。
+ * インターフェイス型の VPC エンドポイントと NAT ゲートウェイは、時間で課金されるので置かない。Gateway の呼び出し元を VPC に限る
+ * （aws:SourceVpce）のも、この理由で見送る。S3 には、無料のゲートウェイ型の VPC エンドポイントを使う。
  */
 export class NetworkStack extends Stack {
   readonly vpc: ec2.Vpc;
   readonly fileSystem: efs.FileSystem;
   readonly artifactBucket: s3.Bucket;
-  /** proxy の EC2 のセキュリティグループ。VM は、ここからの 80 だけを受ける（設計書 4-5）。 */
+  /** proxy の EC2 のセキュリティグループ。VM は、ここからの 80 だけを受け、ここの 3128（Squid）にだけ出る。 */
   readonly proxySg: ec2.SecurityGroup;
 
   constructor(scope: Construct, id: string, props: NetworkStackProps) {
@@ -37,12 +38,12 @@ export class NetworkStack extends Stack {
       ipAddresses: ec2.IpAddresses.cidr('10.18.0.0/16'),
       maxAzs: 1,
       natGateways: 0,
-      // インターネットゲートウェイとルートは CDK が作る。公開 IP は、要る EC2（VM）だけが起動時に指定して持つ
+      // インターネットゲートウェイとルートは CDK が作る。公開 IP は、要る EC2（proxy）だけが起動時に指定して持つ
       subnetConfiguration: [
         { name: 'dev', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false },
         // VM だけを置く（10.18.1.0/24）。VM の IP は固定なので、自動で IP を取る EFS や proxy と分けて、ぶつからないようにする。
-        // 山 2 で、外への経路をなくす
-        { name: 'vm', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false },
+        // 外への経路を持たない
+        { name: 'vm', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 24 },
       ],
       // AL2023 のリポジトリと、ソフトの置き場に届ける
       gatewayEndpoints: { S3: { service: ec2.GatewayVpcEndpointAwsService.S3 } },
@@ -62,26 +63,14 @@ export class NetworkStack extends Stack {
       resolverQueryLogConfigId: dnsLog.attrId, resourceId: this.vpc.vpcId,
     });
 
-    // --- DNS Firewall: 許可したドメインだけを引ける。DNS クエリに載せる持ち出しを塞ぐ。IP の直接指定は止めない（設計書 6 章）
+    // --- DNS Firewall: 許可したドメインだけを引ける。DNS クエリに載せる持ち出しを塞ぐ。通信そのものは、経路と Squid が止める
+    const lists = egressLists(cfg, this.region, this.account);
     const allow = new r53r.CfnFirewallDomainList(this, 'AllowDomains', {
-      name: `${cfg.prefix}-allow`,
-      domains: [
-        'amazonaws.com', '*.amazonaws.com', '*.compute.internal',
-        `*.${cfg.vmZone}`, // proxy の nginx が VM の IP を引く
-        'amazoncognito.com', '*.amazoncognito.com', // サインインとトークンの取り直し
-        'api.aws', '*.api.aws', // AWS の新しい形のエンドポイント
-        'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
-        'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
-        'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
-      ],
+      name: `${cfg.prefix}-allow`, domains: [...lists.squid, ...lists.dnsOnly],
     });
     const all = new r53r.CfnFirewallDomainList(this, 'AllDomains', { name: `${cfg.prefix}-all`, domains: ['*'] });
-    // GitHub Copilot の宛先。*.githubusercontent.com を許可しているので、許可より先に拒否する。
-    // GitHub の MCP サーバー（api.githubcopilot.com）は Gateway が AWS の側から呼ぶので、ここでは要らない
-    const copilot = new r53r.CfnFirewallDomainList(this, 'CopilotDomains', {
-      name: `${cfg.prefix}-copilot`,
-      domains: ['githubcopilot.com', '*.githubcopilot.com', 'copilot-proxy.githubusercontent.com', 'copilot-telemetry.githubusercontent.com'],
-    });
+    // 許可より先に拒否する
+    const copilot = new r53r.CfnFirewallDomainList(this, 'CopilotDomains', { name: `${cfg.prefix}-copilot`, domains: lists.blocked });
     const ruleGroup = new r53r.CfnFirewallRuleGroup(this, 'DnsRules', {
       name: `${cfg.prefix}-dns`,
       firewallRules: [
@@ -99,13 +88,13 @@ export class NetworkStack extends Stack {
       name: `${cfg.prefix}-dns`,
     });
 
-    // --- proxy の EC2（Front スタック）のセキュリティグループ。段階 2 の中継から引き継ぐ（論理 ID と説明を変えると置き換えになる）。VM のグループが参照するので、ここに置く。
-    // 受信は CloudFront からの 443 だけ。送信は VM への 80 と、443（S3 と ACM の公開エンドポイント。proxy は公開 IP で出る）
+    // --- proxy の EC2（Front スタック）のセキュリティグループ。論理 ID と説明は段階 2 のまま（変えると置き換えになる）。VM のグループが参照するので、ここに置く。
+    // 受信は CloudFront からの 443 と、VM からの 3128（Squid。規則は Users スタックが足す）。送信は VM への 80 と、443（Squid の先と AWS）
     this.proxySg = new ec2.SecurityGroup(this, 'RelaySg', { vpc: this.vpc, allowAllOutbound: false, description: 'Relay nginx in front of the VMs' });
     const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
     this.proxySg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(443), 'CloudFront origin-facing');
     this.proxySg.addEgressRule(ec2.Peer.ipv4(this.vpc.vpcCidrBlock), ec2.Port.tcp(80), 'VMs');
-    this.proxySg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'S3 and ACM (AL2023 repositories, artifacts, certificate export)');
+    this.proxySg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'Allowed hosts through Squid, S3 and AWS APIs');
 
     // --- ソフトの置き場。vm/ はデプロイ時に上げ、artifacts/ は scripts/stage-artifacts.sh が上げる
     this.artifactBucket = new s3.Bucket(this, 'Artifacts', {
@@ -115,6 +104,18 @@ export class NetworkStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
+    // S3 のエンドポイントは、この VPC で要るバケットの読み取りだけを通す。別の認証情報を持ち込んでも、ほかのバケットには書けない（E13）
+    const s3Endpoint = this.vpc.node.findChild('S3') as ec2.GatewayVpcEndpoint;
+    s3Endpoint.addToPolicy(new iam.PolicyStatement({
+      principals: [new iam.AnyPrincipal()],
+      actions: ['s3:GetObject', 's3:ListBucket'],
+      resources: [this.artifactBucket.bucketArn, this.artifactBucket.arnForObjects('*')],
+    }));
+    s3Endpoint.addToPolicy(new iam.PolicyStatement({
+      principals: [new iam.AnyPrincipal()],
+      actions: ['s3:GetObject'],
+      resources: [`arn:aws:s3:::al2023-repos-${this.region}-de612dc2/*`],
+    }));
     new s3deploy.BucketDeployment(this, 'VmFiles', {
       destinationBucket: this.artifactBucket,
       destinationKeyPrefix: 'vm/',
@@ -122,14 +123,20 @@ export class NetworkStack extends Stack {
       prune: true,
     });
     // proxy の EC2 が起動のたびに取る設定。利用者の一覧は入れない（VM の IP は、nginx がプライベートゾーンで引く）
-    const proxyFile = (name: string) => readFileSync(path.join(import.meta.dirname, '..', 'proxy', name), 'utf8');
-    const nginxConf = proxyFile('nginx.conf').replaceAll('@DOMAIN_RE@', cfg.domain.replaceAll('.', '\\.')).replaceAll('@VM_ZONE@', cfg.vmZone);
-    if (/@[A-Z_]+@/.test(nginxConf)) throw new Error('proxy/nginx.conf has an unknown placeholder');
+    const values: Record<string, string> = {
+      DOMAIN_RE: cfg.domain.replaceAll('.', '\\.'), VM_ZONE: cfg.vmZone, PARAM_PREFIX: cfg.paramPrefix, EGRESS_LOG: `${cfg.prefix}-egress`,
+    };
+    const proxyFile = (name: string) => s3deploy.Source.data(name,
+      readFileSync(path.join(import.meta.dirname, '..', 'proxy', name), 'utf8').replace(/@([A-Z_]+)@/g, (_, key: string) => {
+        if (!(key in values)) throw new Error(`proxy/${name} has an unknown placeholder: ${key}`);
+        return values[key]!;
+      }));
     new s3deploy.BucketDeployment(this, 'ProxyFiles', {
       destinationBucket: this.artifactBucket,
       destinationKeyPrefix: 'proxy/',
-      sources: [s3deploy.Source.data('nginx.conf', nginxConf),
-        s3deploy.Source.data('start.sh', proxyFile('start.sh'))],
+      sources: [...['nginx.conf', 'start.sh', 'squid.conf', 'cloudwatch-agent.json'].map(proxyFile),
+        s3deploy.Source.data('allow.txt', squidDomains(lists.squid)),
+        s3deploy.Source.data('blocked.txt', squidDomains(lists.blocked))],
       prune: true,
     });
 

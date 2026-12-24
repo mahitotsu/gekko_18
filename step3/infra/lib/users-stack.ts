@@ -87,11 +87,18 @@ export class UsersStack extends Stack {
 
     // ---------------- VM の起動テンプレートと SG（全員に共通） ----------------
     // 受信は proxy の nginx からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C21）。
-    // 送信はプロトコルとポートだけで絞り、宛先は絞らない（設計書 4-5、6 章。山 2 で閉じる）
+    // 送信は、Squid、S3 のエンドポイント、EFS だけ。サブネットにも、外への経路はない
     const sg = new ec2.SecurityGroup(this, 'VmSg', { vpc: network.vpc, allowAllOutbound: false, description: 'Developer VMs' });
     sg.addIngressRule(network.proxySg, ec2.Port.tcp(80), 'nginx on the proxy');
-    sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'HTTPS to anywhere');
+    sg.addEgressRule(network.proxySg, ec2.Port.tcp(3128), 'Squid on the proxy');
+    const s3PrefixList = ec2.PrefixList.fromLookup(this, 'S3Prefixes', { prefixListName: `com.amazonaws.${this.region}.s3` });
+    sg.addEgressRule(ec2.Peer.prefixList(s3PrefixList.prefixListId), ec2.Port.tcp(443), 'S3 gateway endpoint');
     sg.addEgressRule(ec2.Peer.ipv4(network.vpc.vpcCidrBlock), ec2.Port.tcp(2049), 'EFS');
+
+    new ec2.CfnSecurityGroupIngress(this, 'SquidFromVms', {
+      groupId: network.proxySg.securityGroupId, sourceSecurityGroupId: sg.securityGroupId,
+      ipProtocol: 'tcp', fromPort: 3128, toPort: 3128, description: 'Squid for the developer VMs',
+    });
 
     const userData = ec2.UserData.forLinux();
     const template = new ec2.LaunchTemplate(this, 'VmTemplate', {
@@ -119,7 +126,7 @@ export class UsersStack extends Stack {
       'install -d -m 700 /opt/gekko',
       `for i in $(seq 1 60); do aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/ && break; sleep 10; done`,
       'test -f /opt/gekko/vm/bootstrap.sh',
-      `GEKKO_REGION=${this.region} GEKKO_PARAMS=${cfg.paramPrefix} GEKKO_BUCKET=${network.artifactBucket.bucketName} ` +
+      `GEKKO_REGION=${this.region} GEKKO_PARAMS=${cfg.paramPrefix} GEKKO_BUCKET=${network.artifactBucket.bucketName} GEKKO_PROXY=${cfg.egressName}:3128 ` +
         'bash /opt/gekko/vm/bootstrap.sh > /var/log/gekko-bootstrap.log 2>&1',
     );
 
@@ -144,6 +151,12 @@ export class UsersStack extends Stack {
     // 登録のない名前は文書用の IP を返す。「ない」という答えだと DNS に長く残り、登録した直後に使えないことがある
     new route53.ARecord(this, 'Unregistered', {
       zone, recordName: `*.${cfg.vmZone}`, ttl: Duration.seconds(10), target: route53.RecordTarget.fromIpAddresses('192.0.2.1'),
+    });
+
+    // VM から見た Squid
+    new route53.ARecord(this, 'Egress', {
+      zone, recordName: cfg.egressName, ttl: Duration.seconds(60),
+      target: route53.RecordTarget.fromIpAddresses(ssm.StringParameter.valueForStringParameter(this, `${cfg.paramPrefix}/proxy-private-ip`)),
     });
 
     // ---------------- 登録用の Lambda ----------------

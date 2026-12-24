@@ -13,10 +13,10 @@
 
 | スタック | 主な中身 |
 |---|---|
-| Gekko18Network | VPC（1 AZ。proxy と EFS のサブネットと、VM だけのサブネット）、Flow Logs と DNS のクエリログ、DNS Firewall、ソフトの置き場の S3、EFS |
+| Gekko18Network | VPC（1 AZ。proxy と EFS のサブネットと、VM だけのサブネット）、Flow Logs と DNS のクエリログ、DNS Firewall、S3 のエンドポイント、ソフトの置き場の S3、EFS |
 | Gekko18Image | VM の AMI を作る Image Builder。できた AMI の ID を SSM の `/imagebuilder/gekko18/vm-ami` に書く |
 | Gekko18Cert | CloudFront の証明書 2 枚。このスタックだけ us-east-1 |
-| Gekko18Front | CloudFront 2 つ、Web function、proxy の EC2、公開ゾーンのレコード |
+| Gekko18Front | CloudFront 2 つ、Web function、proxy の EC2、Squid の記録、公開ゾーンのレコード |
 | Gekko18Identity | Cognito のユーザープール、Web サイトのクライアント、終了時の Lambda（失効と、proxy の停止） |
 | Gekko18Gateway | 推論用と MCP 用の Gateway、ターゲット、ルール、Cedar のポリシー、Consent portal |
 | Gekko18Users | VM の起動テンプレート、SG、VM のロールに付けるポリシー、共通の設定、VM の名前のプライベートゾーン、登録用の Lambda |
@@ -24,7 +24,8 @@
 | 変えるもの | 置き場所 | デプロイするスタック |
 |---|---|---|
 | Web サイト | `../web/`（先に `npm run build`） | Gekko18Front |
-| proxy の nginx の設定 | `proxy/` | Gekko18Network。次に proxy が起動したときから効く |
+| proxy の nginx と Squid の設定 | `proxy/` | Gekko18Network。次に proxy が起動したときから効く |
+| VM から出てよい宛先 | `lib/egress.ts`（6-2） | Gekko18Network。DNS Firewall はすぐ、Squid は次に proxy が起動したときから効く |
 | VM の中の設定と起動処理 | `vm/` | Gekko18Network。次に起動した VM から効く |
 | VM に焼くソフトの版 | `scripts/stage-artifacts.sh` | なし。上げてから、AMI を作り直す |
 
@@ -48,7 +49,7 @@ aws imagebuilder start-image-pipeline-execution --region ap-northeast-1 \
 scripts/user.sh add dev-a
 ```
 
-デプロイでは VM は起動しない。proxy の EC2 は、作ったときに 1 度だけ動き、ソフトを入れて自分で止まる。
+デプロイでは VM は起動しない。proxy の EC2 は、作ったときに 1 度だけ動き、nginx を入れて自分で止まる。Squid と CloudWatch agent は、次に起動したときに入る。
 
 ## 3. 開発者は `user.sh` で足し、外す
 ```sh
@@ -93,10 +94,9 @@ tail -1 /var/log/gekko-bootstrap.log           # gekko bootstrap done（root で
 | 資源 | 数 | 1 時間あたり（推定） |
 |---|---|---|
 | VM の EC2 t3a.small（スポット） | 2 | 0.019 ドル（変動する） |
-| VM の公開 IP | 2 | 0.010 ドル |
 | VM の EBS gp3 30 GB | 2 | 0.008 ドル |
 | proxy の EC2 t4g.micro と公開 IP | 1 | 0.016 ドル |
-| 合計 | | 約 0.05 ドル |
+| 合計 | | 約 0.04 ドル |
 
 使わない間も、proxy の EBS（月 約 0.8 ドル）とプライベートゾーン（月 0.50 ドル）はかかる。AMI、S3、EFS、ログ、credential provider のシークレットの分も残る。合わせて月数ドルの見込みである（推定）。
 
@@ -140,7 +140,7 @@ PoC では、費用と試行の手間を減らした。本番の前に、設計�
 - **GitHub のツール:** 使うツールは `gekko:githubTools` で、書き込みを許すリポジトリは `gekko:githubRepos` に `owner/repo` で書く。大文字と小文字も区別する。
 - **git push:** 開発者は、fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない。山 3 で要らなくなる。
 - **利用の可視化（C48）:** CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。
-- **記録から異常を拾う（C33）:** `scripts/find-anomalies.py` は、今は動かない。なくした部品のログを読むためで、E14（山 2）で直す。
+- **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid と DNS Firewall が止めた宛先を、開発者ごとに出す。
 
 ### 6-1. GitHub の OAuth アプリは 1 度だけ作り、検証の間ずっと使う
 OAuth アプリと credential provider は、スタックの外に置く。`cdk destroy` でも `cleanup.sh` でも消えないので、スタックを作り直しても同じものを使う。
@@ -164,7 +164,21 @@ OAuth アプリと credential provider は、スタックの外に置く。`cdk 
 - **provider を作り直したとき:** callback URL は provider ごとに変わる。新しい URL を OAuth アプリに登録し直し、開発者はポータルで接続し直す。
 - **secret を替えるとき:** GitHub で新しい secret を作り、provider を更新してから、古い secret を消す。
 
+### 6-2. VM から出てよい宛先は `lib/egress.ts` に足す
+1. **止まった宛先を調べる:** 動いている VM の時間帯を渡して、`scripts/find-anomalies.py` を実行する。CloudWatch Logs の `gekko18-egress` で、`TCP_DENIED` か `bump=terminate` を探してもよい。
+2. **足すかを決める:** 足した宛先には、AI も持ち出せる。書き込みを受ける宛先かと、記録に何が残るかを先に考える。ワイルドカードは、持ち主が 1 つのドメインにだけ使う。
+3. **足してデプロイする:** `squid` のリストに書き、Gekko18Network をデプロイする。
+4. **反映する:** VM がすべて終了すると proxy も止まり、次の起動で読み直す。すぐ反映するときは、proxy の EC2 で `systemctl restart gekko-proxy` を実行する。全員の接続が一度切れる。
+
+VM の中では、`HTTPS_PROXY` などの環境変数が Squid を指す。環境変数を読まないソフトは、Squid の場所を自分の設定で教えるまで、外へ出られない。
+
 ## 7. つまずきやすい点
+**出口**
+- **`blocked-by-gekko18-egress` という証明書のエラーが出る:** 許可リストにない宛先である。要るなら 6-2 の手順で足す。
+- **接続が時間切れになる:** ソフトが Squid を通っていない。`HTTPS_PROXY` を読むか、ソフトの proxy の設定を確かめる。
+- **VM が 10 分ほどで消える:** Squid が応えなかった。VM のコンソールの出力に `Squid (…) did not answer` が残る。proxy の EC2 のコンソールの出力と、`journalctl -u gekko-proxy -u squid` を見る。
+- **Squid の設定を変えた:** 配る前に、Amazon Linux 2023 のコンテナで `squid -k parse` を通す。誤りがあると、全員が外へ出られず、VM も起動しない。
+
 **入口と登録**
 - **「登録が行き渡るのを待っています。」が続く:** 登録の直後は、作ったロールが EC2 に届くまで数秒かかる。5 分以上続くときは、`user.sh add <利用者>` をもう一度実行する。
 - **「起動できませんでした。」と出る:** Web function のログに理由が残る。`NotRegistered` は登録がないか外した開発者で、`user.sh add` で登録する。

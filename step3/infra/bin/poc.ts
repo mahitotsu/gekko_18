@@ -23,7 +23,7 @@ new ImageStack(app, 'Gekko18Image', { env, cfg, network });
 const cert = new CertStack(app, 'Gekko18Cert', {
   env: { account: env.account, region: 'us-east-1' }, cfg, crossRegionReferences: true,
 });
-new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate,
+const front = new FrontStack(app, 'Gekko18Front', { env, cfg, network, certificate: cert.certificate,
   landingCertificate: cert.landingCertificate, crossRegionReferences: true });
 const identity = new IdentityStack(app, 'Gekko18Identity', { env, cfg });
 const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity });
@@ -31,6 +31,7 @@ const gateway = new GatewayStack(app, 'Gekko18Gateway', { env, cfg, identity });
 // 開発者の環境の共通の部品と、登録用の Lambda。開発者は scripts/user.sh で増やす
 const users = new UsersStack(app, 'Gekko18Users', { env, cfg, network, identity });
 users.addStackDependency(gateway, 'VM は起動時に Gateway の URL を SSM から読む');
+users.addStackDependency(front, 'VM から見た Squid の名前に、proxy の private IP を SSM から読む');
 
 Tags.of(app).add('project', 'gekko18-poc');
 if (app.node.tryGetContext('gekko:nag') !== 'false') {

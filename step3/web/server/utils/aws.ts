@@ -58,7 +58,7 @@ export function awsCloud(cfg: AwsConfig): Cloud {
         MaxCount: 1,
         LaunchTemplate: { LaunchTemplateId: p.template_id, Version: '$Latest' },
         IamInstanceProfile: { Name: p.instance_profile },
-        NetworkInterfaces: [{ DeviceIndex: 0, SubnetId: p.subnet_id, PrivateIpAddress: p.private_ip, Groups: [p.sg_id], AssociatePublicIpAddress: true }],
+        NetworkInterfaces: [{ DeviceIndex: 0, SubnetId: p.subnet_id, PrivateIpAddress: p.private_ip, Groups: [p.sg_id], AssociatePublicIpAddress: false }], // 外へは、proxy の Squid を通って出る
         TagSpecifications: [{ ResourceType: 'instance', Tags }, { ResourceType: 'volume', Tags }],
       }))
       return r.Instances![0]!.InstanceId!

@@ -7,6 +7,8 @@ User=2000
 Group=2000
 WorkingDirectory=/home/dev/work
 EnvironmentFile=/etc/gekko/code-server.env
+# 外へは Squid を通る。端末、Claude Code、Codex、npm、pip、git が受け継ぐ
+EnvironmentFile=/etc/gekko/proxy.env
 Environment=PATH=/opt/claude-code/bin:/usr/local/bin:/usr/bin:/bin
 # Marketplace（Open VSX）を無効にする。--extensions-dir を root の所有にしても、web 拡張機能は
 # 開発者の設定に登録され、ブラウザーの中で動いてしまう（C24）

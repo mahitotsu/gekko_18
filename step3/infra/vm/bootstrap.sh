@@ -1,10 +1,12 @@
 #!/bin/bash
 # VM の起動時に root で 1 回動く（user data から呼ぶ）。設計書の 4-2〜4-4、4-10〜4-12、5 章を VM の中に作る。
-# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET
+# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET, GEKKO_PROXY（出口の Squid の host:port）
 # 誰の環境かは、起動した Web function が付けた Owner タグを、インスタンスメタデータから読む。
 # ソフトは AMI に焼いてある（vm/bake.sh、Image Builder）。焼いていない AMI なら、先に bake.sh を動かす。
 # 段階ごとに GEKKO_TS の行で時刻を出す（起動の待ちの内訳を測るため）。
-set -euxo pipefail
+set -Eeuxo pipefail
+# 失敗したら、コンソールの出力にも残す。Squid に届かないと、SSM でも入れないため
+trap 'tail -n 20 /var/log/gekko-bootstrap.log > /dev/console' ERR
 ts() { echo "GEKKO_TS $(date +%s.%N | cut -c1-14) $1"; }
 ts start
 VM=/opt/gekko/vm
@@ -13,6 +15,34 @@ export AWS_DEFAULT_REGION=$GEKKO_REGION
 retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
+
+# ---- 外への道は、proxy の EC2 の Squid だけ。S3 はエンドポイント、メタデータと自分自身へは直接つなぐ。
+# この設定は道順を教えるだけで、守りではない。変えても、経路とセキュリティグループが止める
+S3=s3.$GEKKO_REGION.amazonaws.com
+NO_PROXY_HOSTS=localhost,127.0.0.1,169.254.169.254,$S3,.$S3,.s3.dualstack.$GEKKO_REGION.amazonaws.com
+install -d -m 755 /etc/gekko
+cat > /etc/gekko/proxy.env <<EOF
+HTTP_PROXY=http://$GEKKO_PROXY
+HTTPS_PROXY=http://$GEKKO_PROXY
+NO_PROXY=$NO_PROXY_HOSTS
+http_proxy=http://$GEKKO_PROXY
+https_proxy=http://$GEKKO_PROXY
+no_proxy=$NO_PROXY_HOSTS
+NODE_USE_ENV_PROXY=1
+EOF
+chmod 644 /etc/gekko/proxy.env
+echo 'set -a; . /etc/gekko/proxy.env; set +a' > /etc/profile.d/gekko-proxy.sh
+set -a; . /etc/gekko/proxy.env; set +a
+# proxy は VM と並んで起動する。10 分待っても応えなければ、使えない VM を残さずに終了する
+squid_up() { timeout 2 bash -c "exec 3<>/dev/tcp/${GEKKO_PROXY/://}" 2>/dev/null; }
+for i in $(seq 1 600); do squid_up && break; sleep 1; done
+squid_up || { echo "gekko: Squid ($GEKKO_PROXY) did not answer. Terminating." > /dev/console; systemctl poweroff; exit 1; }
+ts egress
+# 管理者が入るための SSM Agent
+install -d -m 755 /etc/systemd/system/amazon-ssm-agent.service.d
+printf '[Service]\nEnvironmentFile=/etc/gekko/proxy.env\n' > /etc/systemd/system/amazon-ssm-agent.service.d/gekko-proxy.conf
+systemctl daemon-reload
+systemctl restart --no-block amazon-ssm-agent
 
 # ---- 誰の環境か。違う値を読んでも、ロールが他人の設定と EFS を拒む
 owner_tag() {
@@ -94,7 +124,7 @@ PY
 install -o 2000 -g 2000 -m 644 /run/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
 
 # ---- 管理者の持ち物（C23）: Claude Code と Codex の接続先、Git フックの置き場所
-install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code /etc/codex
+install -d -m 755 /etc/gekko/git-hooks /etc/claude-code /etc/codex
 install -m 644 $VM/claude/managed-mcp.json /etc/claude-code/
 install -m 644 $VM/codex/managed_config.toml $VM/codex/requirements.toml $VM/codex/models.json /etc/codex/
 # 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
@@ -143,6 +173,8 @@ ts services
 # ---- CloudWatch agent: Claude Code と Codex の OTel のメトリクスを 127.0.0.1:4318 で受け、インスタンスロールで署名して送る（C48）
 # 可視化だけに使うので、失敗しても起動処理は続ける
 if [ -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]; then
+  printf '[proxy]\nhttp_proxy = "%s"\nhttps_proxy = "%s"\nno_proxy = "%s"\n' "$HTTP_PROXY" "$HTTPS_PROXY" "$NO_PROXY" \
+    > /opt/aws/amazon-cloudwatch-agent/etc/common-config.toml
   /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:$VM/cloudwatch-agent.json \
     || echo "WARN: CloudWatch agent を起動できなかった（C48）"
 else
@@ -153,6 +185,15 @@ ts cwagent
 # ---- rootless Docker（4-10）: 開発者だけが使う。データはローカルの EBS（~/.local/share/docker）
 # iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
 # setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
+# イメージの取得（デーモン）と、コンテナとビルドの中からの通信を、Squid に向ける
+sudo -u "$GEKKO_USER" mkdir -p /home/dev/.config/docker /home/dev/.docker
+python3 - "$HTTPS_PROXY" "$NO_PROXY" <<'PY'
+import json, sys
+proxy, no = sys.argv[1:]
+json.dump({"proxies": {"http-proxy": proxy, "https-proxy": proxy, "no-proxy": no}}, open("/home/dev/.config/docker/daemon.json", "w"))
+json.dump({"proxies": {"default": {"httpProxy": proxy, "httpsProxy": proxy, "noProxy": no}}}, open("/home/dev/.docker/config.json", "w"))
+PY
+chown 2000:2000 /home/dev/.config/docker/daemon.json /home/dev/.docker/config.json
 modprobe nf_tables; modprobe ip_tables; modprobe iptable_nat
 loginctl enable-linger "$GEKKO_USER"
 retry test -d /run/user/2000

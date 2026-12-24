@@ -9,6 +9,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as route53Targets from 'aws-cdk-lib/aws-route53-targets';
 import { acknowledge } from './nag.js';
 import { Construct } from 'constructs';
@@ -27,7 +28,7 @@ export interface FrontStackProps extends StackProps {
 /**
  * 全開発者に共通の入口（段階 3 の設計書）。
  * - Web function: チームの Web サイト、サインイン、VM と proxy の EC2 の起動、VM の終了。起動の権限はここだけが持つ。
- * - proxy の EC2 1 台: reverse proxy の nginx。VM がある間だけ動く。Web function が起動し、終了時の Lambda（Identity スタック）が止める。
+ * - proxy の EC2 1 台: VM の入口の reverse proxy（nginx）と、VM の出口の forward proxy（Squid）。VM がある間だけ動く。Web function が起動し、終了時の Lambda（Identity スタック）が止める。
  * - CloudFront 2 つ: <domain> を Web function に、*.<domain> を proxy の EC2 に渡す。
  */
 export class FrontStack extends Stack {
@@ -52,6 +53,18 @@ export class FrontStack extends Stack {
     proxyRole.addToPolicy(new iam.PolicyStatement({
       actions: ['s3:GetObject'], resources: [network.artifactBucket.arnForObjects('proxy/*')],
     }));
+    proxyRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['s3:ListBucket'], resources: [network.artifactBucket.bucketArn], conditions: { StringLike: { 's3:prefix': 'proxy/*' } },
+    }));
+    // Squid が許す、自分の Gateway のホスト名を知るため
+    proxyRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'], resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/gateway/*`],
+    }));
+    // Squid の記録。どの VM が、どのホストに出たか、断られたか（E14）
+    const egressLog = new logs.LogGroup(this, 'EgressLogs', {
+      logGroupName: `${cfg.prefix}-egress`, retention: logs.RetentionDays.ONE_WEEK, removalPolicy: RemovalPolicy.DESTROY,
+    });
+    egressLog.grant(proxyRole, 'logs:CreateLogStream', 'logs:PutLogEvents', 'logs:DescribeLogStreams');
     proxyRole.addToPolicy(new iam.PolicyStatement({ actions: ['acm:ExportCertificate'], resources: [proxyCert.certificateArn] }));
     // 管理者が SSM で入るための最小の権限。VM のロールと同じ
     proxyRole.addToPolicy(new iam.PolicyStatement({
@@ -60,7 +73,8 @@ export class FrontStack extends Stack {
       resources: ['*'],
     }));
     const userData = ec2.UserData.forLinux();
-    // user data は作ったときの 1 回だけ動く。ソフトを入れ、起動のたびに動く unit を置いて、自分で止まる。
+    // user data は作ったときの 1 回だけ動く。変えても、今ある EC2 では動き直さないので、後から足したソフトは proxy/start.sh が入れる。
+    // nginx を入れ、起動のたびに動く unit を置いて、自分で止まる。
     // 設定と証明書は、起動のたびに unit が取り直す（proxy/start.sh）
     userData.addCommands(
       'set -euxo pipefail',
@@ -110,6 +124,9 @@ UNIT`,
       instanceInitiatedShutdownBehavior: ec2.InstanceInitiatedShutdownBehavior.STOP,
     });
     cdk.Tags.of(proxy).add('gekko18-role', 'proxy');
+    // 停止して起動しても変わらない private IP。Users スタックが、VM から見た Squid の名前に使う。
+    // スタックの export にすると、proxy を作り直すときに更新が止まるので、パラメーターで渡す
+    new ssm.StringParameter(this, 'ProxyPrivateIp', { parameterName: `${cfg.paramPrefix}/proxy-private-ip`, stringValue: proxy.instancePrivateIp });
     // 止まっている間は文書用の IP を指す。値は Web function と終了時の Lambda が書き換える（CloudFormation は、ここが変わるまで直さない）
     new route53.ARecord(this, 'ProxyRecord', {
       zone, recordName: cfg.proxyName, ttl: Duration.seconds(60), target: route53.RecordTarget.fromIpAddresses('192.0.2.1'),

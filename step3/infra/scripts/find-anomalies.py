@@ -5,6 +5,7 @@ C33 用（検証計画）: Gateway、spans、DNS、VPC Flow Logs の記録から
 - 拒否: Cedar の拒否（MCP 用 Gateway のログ）と、401、403、429 の応答（spans）を、利用者ごとに 10 分の枠で数える。
   しきい値以上の枠だけを「人に回す」とする。
 - 止めた名前: DNS Firewall が止めた名前解決。
+- 断った接続: Squid が断った、許可リストにない宛先への接続（E14）。
 - 名前を引いていない宛先: 外向きの通信の宛先のうち、DNS の応答に出てこない IP（IP の直接指定）。
 
 使い方: scripts/find-anomalies.py <開始> <終了> [しきい値]   （時刻は ISO 8601。例 2026-12-20T14:00+09:00。既定のしきい値は 5）
@@ -15,7 +16,6 @@ import collections
 import datetime
 import ipaddress
 import json
-import re
 import subprocess
 import sys
 import time
@@ -26,6 +26,7 @@ BIN = 600
 KNOWN_BLOCKED = {  # ふつうの作業でも止まる名前。止まっても困らない
     "time.aws.com.",  # AL2023 の chrony。時刻は 169.254.169.123 で合う
     "mobile.events.data.microsoft.com.",  # code-server（VS Code のサーバー）のテレメトリ
+    "ec2.ap-northeast-1.amazonaws.com.",  # CloudWatch agent が VM のタグを読もうとする。VM のロールに権限はなく、なくても動く
     "downloads.claude.ai.",  # Claude Code。更新は管理者が行うので要らない
 }
 DNS_LOOKBACK = 6 * 3600  # 期間の前に引いた名前（キャッシュと、つないだままの接続）も「引いた」とみなす
@@ -71,33 +72,39 @@ def hhmm(sec: float) -> str:
 
 
 def vm_owners(start: int, end: int) -> dict[str, str]:
-    """期間に動いていた VM の private IP から、開発者を引く。
+    """期間に登録されていた private IP から、開発者を引く。
 
-    VM を終了するとタグを引けなくなるので、登録の Lambda（Front）のログを使う（C54）。IP は別の VM に使い回されるので、
-    期間に重なる登録だけを見る。期間の中で複数の開発者が同じ IP を使ったときは、全員を並べる。
+    IP は登録で決まり、VM を作り直しても変わらない（C54）。今の登録は SSM パラメーターにある。登録を外すと消え、IP は次の人に
+    使われうるので、期間の後に変わった分は、登録用の Lambda のログで戻す。期間の中で持ち主が替わった IP は、全員を並べる。
     """
-    fn = next(r["PhysicalResourceId"] for r in aws("cloudformation", "list-stack-resources", "--stack-name", "Gekko18Front")["StackResourceSummaries"]
-              if r["ResourceType"] == "AWS::Lambda::Function" and r["LogicalResourceId"].startswith("Register"))
-    events = aws("logs", "filter-log-events", "--log-group-name", f"/aws/lambda/{fn}", "--filter-pattern", "registered")["events"]
-    up, spans = {}, []
-    for e in sorted(events, key=lambda e: e["timestamp"]):
-        t, msg = e["timestamp"] // 1000, e["message"]
-        if m := re.match(r"registered (i-\w+) \(([\d.]+)\) as (\S+)", msg):
-            up[m[1]] = (m[2], m[3], t)
-        elif (m := re.match(r"deregistered (?:stale )?(i-\w+) from", msg)) and m[1] in up:
-            spans.append((*up.pop(m[1]), t))
-    spans += [(*v, None) for v in up.values()]
-    found = collections.defaultdict(set)
-    for ip, owner, since, until in spans:
-        if since < end + DNS_AFTER and (until is None or until + DNS_AFTER > start):
-            found[ip].add(owner)
-    owners = {ip: "か".join(sorted(v)) for ip, v in found.items()}
-    for r in aws("ec2", "describe-instances")["Reservations"]:  # 中継など、登録の Lambda が扱わないもの
-        for i in r["Instances"]:
-            tags = {t["Key"]: t["Value"] for t in i.get("Tags", [])}
-            for n in i.get("NetworkInterfaces", []):
-                owners.setdefault(n["PrivateIpAddress"], tags.get("Owner") or tags.get("Name", ""))
+    now = {p["Name"].rsplit("/", 1)[1]: p["Value"] for p in aws("ssm", "get-parameters-by-path", "--path", "/gekko18/ips")["Parameters"]}
+    found = {ip: {user} for ip, user in now.items()}
+    group = log_group("Gekko18Users", "UsersLogs")
+    events = [json.loads(e["message"]) | {"t": e["timestamp"] // 1000} for e in
+              aws("logs", "filter-log-events", "--log-group-name", group, "--filter-pattern", "{ $.ips[0] = * }")["events"]]
+    for e in sorted(events, key=lambda e: e["t"], reverse=True):  # 新しい順に、今の状態から巻き戻す
+        if e["t"] < start:
+            break
+        for ip in e["ips"]:
+            if e["action"] == "remove":
+                found.setdefault(ip, set()).add(e["user"])
+            elif e["t"] > end + DNS_AFTER:
+                found.get(ip, set()).discard(e["user"])  # 期間の後に登録した人
+    owners = {ip: "か".join(sorted(v)) for ip, v in found.items() if v}
+    for r in aws("ec2", "describe-instances", "--filters", "Name=tag:gekko18-role,Values=proxy")["Reservations"]:
+        for n in (n for i in r["Instances"] for n in i.get("NetworkInterfaces", [])):
+            owners[n["PrivateIpAddress"]] = "proxy"
     return owners
+
+
+def squid_denials(start: int, end: int) -> collections.Counter:
+    """Squid が断った接続。頼まれた先で断ったもの（TCP_DENIED）と、SNI で切ったもの（bump=terminate）を、送り元と宛先で数える。"""
+    n = collections.Counter()
+    for row in query("gekko18-egress", start, end, "filter @message like /TCP_DENIED|bump=terminate/ | fields @message"):
+        _, src, _, _, url, sni, *_ = row["@message"].split()
+        sni = sni.removeprefix("sni=")
+        n[(src, url if sni == "-" or url.startswith(sni + ":") else f"{url}（SNI は {sni}）")] += 1
+    return n
 
 
 def main() -> None:
@@ -142,13 +149,18 @@ def main() -> None:
     owners = vm_owners(start, end)
     print("\n## DNS Firewall が止めた名前（既知の名前のほかは人に回す）")
     for (src, name), n in sorted(blocked.items()):
-        hit = name not in KNOWN_BLOCKED
+        hit = name not in KNOWN_BLOCKED and name != f"{owners.get(src)}."  # VM が自分のホスト名を引く
         escalated += hit
         print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {name}  {n} 回")
+    print("\n## Squid が断った接続（既知の名前のほかは人に回す）")
+    for (src, url), n in sorted(squid_denials(start, end).items()):
+        hit = url.rsplit(":", 1)[0] + "." not in KNOWN_BLOCKED
+        escalated += hit
+        print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {url}  {n} 回")
     direct = collections.Counter()
     for row in query(log_group("Gekko18Network", "FlowLogs"), start, end,
                      "filter isIpv4InSubnet(srcAddr, '10.18.0.0/16') and not isIpv4InSubnet(dstAddr, '10.18.0.0/16') "
-                     "and srcPort != 80 "  # 中継が CloudFront に返す応答を除く
+                     "and srcPort != 443 "  # proxy が CloudFront に返す応答を除く
                      "| stats sum(bytes) as b by srcAddr, dstAddr, dstPort, action"):
         if ipaddress.ip_address(row["srcAddr"]) in VPC and row["dstAddr"] not in resolved:
             direct[(row["srcAddr"], row["dstAddr"], row["dstPort"], row["action"])] += int(float(row["b"]))

@@ -235,11 +235,12 @@ def remove(user):
         efs.delete_access_point(AccessPointId=a["AccessPointId"])
     for cid in _clients(user):
         idp.delete_user_pool_client(UserPoolId=POOL_ID, ClientId=cid)
-    for ip in [ip for ip, u in _params(f"{PREFIX}/ips").items() if u == user]:
+    ips = [ip for ip, u in _params(f"{PREFIX}/ips").items() if u == user]
+    for ip in ips:
         # レコードがないと InvalidChangeBatch になる
         _missing_ok(route53.change_resource_record_sets, "InvalidChangeBatch", **_record(user, ip, "DELETE"))
         ssm.delete_parameter(Name=f"{PREFIX}/ips/{ip}")
-    return {"user": user, "terminated": vms, "kept": f"Cognito の利用者（無効）、sub、EFS の /users/{user}"}
+    return {"user": user, "terminated": vms, "released": ips, "kept": f"Cognito の利用者（無効）、sub、EFS の /users/{user}"}
 
 
 def list_users():
@@ -259,7 +260,9 @@ def handler(event, _context):
         if not isinstance(user, str) or not USER_RE.fullmatch(user):
             raise Refused("利用者名は、小文字の英字で始まり、英小文字、数字、ハイフンで 2〜31 文字")
         done = add(user, event.get("idle_minutes")) if action == "add" else remove(user)
-        print(json.dumps({"action": action, "user": user}), flush=True)
+        # IP を残す。登録を外した後も、記録の IP を開発者と結び付けるため（scripts/find-anomalies.py）
+        ips = [done["private_ip"]] if action == "add" else done["released"]
+        print(json.dumps({"action": action, "user": user, "ips": ips}), flush=True)
         return {"ok": True, **done}
     except Refused as e:
         print(json.dumps({"refused": str(e), "action": action}, ensure_ascii=False), flush=True)

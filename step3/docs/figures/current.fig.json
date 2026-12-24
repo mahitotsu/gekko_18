@@ -1,7 +1,7 @@
 {
   "kind": "grid",
-  "title": "段階 3 の今の構成（山 1 と動的な登録まで）",
-  "desc": "開発者は CloudFront を通して、Web サイトと自分の VM に入る。Web サイトは Web function が受け、VM と proxy の EC2 を起動する。proxy の EC2 では nginx だけが動き、VM の名前を引いて本人の VM に渡す。管理者は登録用の Lambda を呼び、開発者ごとの設定と VM の名前を作る。最後の VM が消えると、終了時の Lambda が proxy の EC2 を止める。VM から外への通信は、まだ proxy を通らず、直接出る。",
+  "title": "段階 3 の今の構成（入口、動的な登録、出口まで）",
+  "desc": "開発者は CloudFront を通して、Web サイトと自分の VM に入る。Web サイトは Web function が受け、VM と proxy の EC2 を起動する。proxy の EC2 では、nginx が VM の名前を引いて本人の VM に渡し、Squid が VM から外への通信を許可したホスト名に絞る。管理者は登録用の Lambda を呼び、開発者ごとの設定と VM の名前を作る。最後の VM が消えると、終了時の Lambda が proxy の EC2 を止める。VM からインターネットへの直接の経路はない。git proxy はまだない。",
   "nodes": [
     { "id": "admin", "row": 0, "col": 0, "lines": ["管理者", "端末"], "shape": "actor" },
     { "id": "dev", "row": 0, "col": 1, "lines": ["開発者", "手元のブラウザ"], "shape": "actor" },
@@ -9,10 +9,11 @@
     { "id": "cf", "row": 1, "col": 1, "lines": ["CloudFront", "Web サイトと VM の入口"] },
     { "id": "web", "row": 1, "col": 2, "lines": ["Web function", "Web サイト、サインイン、起動"], "cls": "k1" },
     { "id": "reg", "row": 2, "col": 0, "lines": ["開発者ごとの登録", "設定、ロール、VM の名前"], "shape": "store" },
-    { "id": "nginx", "row": 2, "col": 1, "lines": ["proxy の EC2", "nginx（reverse proxy）"], "cls": "k2" },
+    { "id": "nginx", "row": 2, "col": 1, "lines": ["proxy の EC2: nginx", "入口（reverse proxy）"], "cls": "k2" },
     { "id": "vm", "row": 3, "col": 1, "lines": ["開発者の VM", "使う間だけ"], "cls": "k2" },
     { "id": "end", "row": 3, "col": 2, "lines": ["終了時の Lambda", "失効、proxy の停止"], "cls": "k1" },
-    { "id": "net", "row": 4, "col": 1, "lines": ["インターネット", "Gateway、パッケージ、GitHub"] }
+    { "id": "squid", "row": 3, "col": 0, "lines": ["proxy の EC2: Squid", "出口（forward proxy）"], "cls": "k2" },
+    { "id": "net", "row": 4, "col": 0, "lines": ["許可したホスト", "Gateway、パッケージ、GitHub"] }
   ],
   "edges": [
     { "from": "admin", "to": "users", "label": "呼ぶ" },
@@ -24,11 +25,12 @@
     { "from": "web", "to": "nginx", "label": "proxy と VM を起動", "dashed": true },
     { "from": "nginx", "to": "vm", "label": "本人の VM に渡す" },
     { "from": "vm", "to": "end", "label": "消えたと知らせる" },
-    { "from": "vm", "to": "net", "label": "443 番で直接出る" }
+    { "from": "vm", "to": "squid", "label": "外へ頼む" },
+    { "from": "squid", "to": "net", "label": "許可した名前だけ" }
   ],
   "legend": [
     { "cls": "k1", "name": "EC2 や登録を変える権限を持つ" },
     { "cls": "k2", "name": "使う間だけ動く EC2" }
   ],
-  "note": "実線は通信と通知、破線は作る、起動するなどの操作。"
+  "note": "実線は通信と通知、破線は作る、起動するなどの操作。nginx と Squid は、同じ 1 台の EC2 で動く。"
 }

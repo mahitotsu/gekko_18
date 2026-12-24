@@ -228,6 +228,17 @@ def _restore_calls(line: bytes, names: dict[str, tuple[str, str]]) -> bytes:
     return b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n"
 
 
+def _connect(host: str, port: int) -> http.client.HTTPSConnection:
+    """Gateway への接続。HTTPS_PROXY があれば、その proxy（Squid）に通り道を開いてもらう。TLS は Gateway と直接結ぶ。"""
+    proxy = urllib.request.getproxies().get("https")
+    if not proxy or urllib.request.proxy_bypass(host):
+        return http.client.HTTPSConnection(host, port, timeout=600)
+    p = urllib.parse.urlparse(proxy)
+    conn = http.client.HTTPSConnection(p.hostname, p.port, timeout=600)
+    conn.set_tunnel(host, port)
+    return conn
+
+
 def proxy_handler(base_url: str):
     base = urllib.parse.urlparse(base_url)
 
@@ -254,7 +265,7 @@ def proxy_handler(base_url: str):
             headers["Authorization"] = f"Bearer {token}"
             if body is not None:
                 headers["Content-Length"] = str(len(body))
-            conn = http.client.HTTPSConnection(base.hostname, base.port or 443, timeout=600)
+            conn = _connect(base.hostname, base.port or 443)
             try:
                 try:
                     conn.request(self.command, base.path.rstrip("/") + self.path, body=body, headers=headers)
