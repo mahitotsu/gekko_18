@@ -59,7 +59,7 @@ scripts/user.sh remove dev-c                  # VM を終了し、使えなく�
 scripts/user.sh list
 ```
 
-- **利用者名:** 小文字の英字で始め、英小文字、数字、ハイフンで 2〜31 文字にする。そのまま URL `https://<利用者>.<domain>` になる。
+- **利用者名:** 小文字の英字で始め、英小文字、数字、ハイフンで 2〜31 文字にする。そのまま URL `https://<利用者>.<domain>` と、VM の OS ユーザーの名前になる。`root` や `nginx` など、OS で使用済みの名前は断られる。
 - **失敗したら:** 同じコマンドをもう一度実行する。足りないものだけを作る。
 - **`--idle-minutes`:** 次に起動した VM から効く。付けずに `add` をもう一度実行すると、共通の値に戻る。
 - **`remove` で残るもの:** EFS の作業ファイル、Cognito の利用者（無効になる）、SSM の `owner-sub`。同じ人を `add` で戻すと、ファイルもそのまま使える。
@@ -74,13 +74,13 @@ VM と proxy の EC2 には、SSM のセッションで入る。鍵と SSH は�
 aws ec2 describe-instances --region ap-northeast-1 --filters Name=tag:Owner,Values=dev-a Name=instance-state-name,Values=running \
   --query 'Reservations[].Instances[].InstanceId' --output text
 aws ssm start-session --region ap-northeast-1 --target <InstanceId>
-sudo -u dev sudo -n true                       # 失敗する（dev に sudo はない）
-sudo -u dev cat /etc/tokenproxy/client.json    # 失敗する（root と tokenproxy だけが読める）
+sudo -u dev-a sudo -n true                       # 失敗する（開発者に sudo はない）
+sudo -u dev-a cat /etc/tokenproxy/client.json    # 失敗する（root と tokenproxy だけが読める）
 tail -1 /var/log/gekko-bootstrap.log           # gekko bootstrap done（root で見る）
 ```
 
 ブラウザでは、次を確かめる。
-1. dev-a でサインインして「開く」を押すと、code-server が開く。タブの題名は `dev-a` で始まる。
+1. dev-a でサインインして「開く」を押すと、code-server が開く。タブの題名は `dev-a` で始まり、端末のプロンプトは `[dev-a@dev-a work]$` になる。
 2. 端末で `claude` と `codex` を実行し、それぞれ質問に 1 回答える。
 3. 同じブラウザで dev-b の URL を開くと、「この VM の所有者ではありません。」か、Web サイトに移る画面が出る。前者は dev-b の VM が動いているときである。
 4. 「終了する」を押すと、VM が消える。ほかに VM がなければ、proxy の EC2 も止まる。
@@ -171,6 +171,7 @@ OAuth アプリと credential provider は、スタックの外に置く。`cdk 
 - **「VM の中で準備をしています。」から進まない:** 起動処理が止まっている。VM の `/var/log/gekko-bootstrap.log` を見る。`artifacts/` のソフトがないと、待ったあとで失敗する。
 - **proxy の EC2 を調べる:** VM がある間に SSM で入り、`journalctl -u gekko-proxy -u nginx` を見る。用意ができると `gekko proxy ready` が残る。
 - **nginx の設定を変えた:** 配る前に、置き換えた後の設定を `nginx -t` で確かめる。誤りがあると、全員が入れなくなる。
+- **パッケージを足した:** 新しい OS ユーザーができると、同じ名前の開発者の VM は起動処理で止まる。`lambda/users/index.py` の `RESERVED` に、その名前を足す。
 - **登録したものをコンソールで変えない:** ロールのタグや SSM の設定がずれると、VM が自分の設定を読めなくなる。`user.sh` でやり直す。
 
 **VM**

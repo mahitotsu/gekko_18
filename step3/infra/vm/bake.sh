@@ -16,7 +16,7 @@ dnf install -y python3-pip
 # Codex がコマンドを閉じ込めるサンドボックスに使う
 dnf install -y bubblewrap
 
-# ---- OS ユーザー（4-11）: dev は sudo なし、tokenproxy はログインなし
+# ---- OS ユーザー（4-11）: dev は sudo なし、tokenproxy はログインなし。dev の名前は、起動時に利用者名に変える（bootstrap.sh）
 getent group dev >/dev/null || groupadd -g 2000 dev
 id dev >/dev/null 2>&1 || useradd -u 2000 -g 2000 -m -s /bin/bash dev
 id tokenproxy >/dev/null 2>&1 || useradd -r -M -s /sbin/nologin tokenproxy

@@ -46,6 +46,17 @@ if [ ! -f /etc/gekko/baked ]; then
 fi
 ts baked
 
+# ---- OS ユーザーの名前を、利用者名にそろえる。誰の環境かが、端末とファイルの所有者で分かる
+# AMI には dev で焼いてある。名前だけを変え、番号（2000）とホーム（/home/dev）は変えない。EFS の所有者は番号で決まる。
+# 使用済みの名前は usermod が断り、起動処理が止まる（登録用の Lambda が先に断る）
+if [ "$GEKKO_USER" != dev ] && id dev >/dev/null 2>&1; then
+  usermod -l "$GEKKO_USER" dev
+  groupmod -n "$GEKKO_USER" dev
+  sed -i "s/^dev:/$GEKKO_USER:/" /etc/subuid /etc/subgid
+fi
+[ "$(id -u "$GEKKO_USER")" = 2000 ]
+ts user
+
 # ---- スワップ 2 GB（t3a.small はメモリ 2 GB。code-server、Claude Code、Docker を同時に動かすため）
 if [ ! -f /swapfile ]; then
   fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
@@ -54,7 +65,7 @@ fi
 swapon -a
 
 # ---- 作業領域: 自分の EFS アクセスポイントだけ（4-4、C20）
-install -d -o dev -g dev -m 750 /home/dev/work
+install -d -o 2000 -g 2000 -m 750 /home/dev/work
 grep -q ' /home/dev/work ' /etc/fstab || \
   echo "$(c efs_id):/ /home/dev/work efs _netdev,tls,iam,accesspoint=$(c efs_ap_id) 0 0" >> /etc/fstab
 retry mount /home/dev/work
@@ -62,9 +73,9 @@ ts efs
 
 # ---- 開発者の code-server の設定
 # code-server の端末で、選択した文字をクリップボードに写す（Claude Code の CLI の出力を持ち出すため）
-install -d -o dev -g dev /home/dev/.local /home/dev/.local/share /home/dev/.local/share/code-server /home/dev/.local/share/code-server/Machine
+install -d -o 2000 -g 2000 /home/dev/.local /home/dev/.local/share /home/dev/.local/share/code-server /home/dev/.local/share/code-server/Machine
 # 誰の環境かを見分けられるように、タブの題名に利用者名を出し、画面の上の帯を利用者ごとの色にする。端末のプロンプトにも出す。
-# 表示だけで、守りには使わない（dev は変えられる）
+# 表示だけで、守りには使わない（開発者も AI も変えられる）
 hostnamectl set-hostname "$GEKKO_USER"
 python3 - "$GEKKO_USER" $VM/code-server/machine-settings.json <<'PY' > /run/machine-settings.json
 import colorsys, hashlib, json, sys
@@ -80,7 +91,7 @@ s["workbench.colorCustomizations"] = {
     "banner.background": color, "banner.foreground": "#ffffff", "banner.iconForeground": "#ffffff"}
 print(json.dumps(s, indent=2))
 PY
-install -o dev -g dev -m 644 /run/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
+install -o 2000 -g 2000 -m 644 /run/machine-settings.json /home/dev/.local/share/code-server/Machine/settings.json
 
 # ---- 管理者の持ち物（C23）: Claude Code と Codex の接続先、Git フックの置き場所
 install -d -m 755 /etc/gekko /etc/gekko/git-hooks /etc/claude-code /etc/codex
@@ -143,13 +154,13 @@ ts cwagent
 # iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
 # setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
 modprobe nf_tables; modprobe ip_tables; modprobe iptable_nat
-loginctl enable-linger dev
+loginctl enable-linger "$GEKKO_USER"
 retry test -d /run/user/2000
-sudo -iu dev env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
+sudo -iu "$GEKKO_USER" env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
   || echo "WARN: rootless Docker の設定に失敗した（C25、C32 で確かめる）"
 ts docker
 if aws s3 ls "s3://$GEKKO_BUCKET/artifacts/test-image.tar" >/dev/null 2>&1; then
-  retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/test-image.tar" /tmp/test-image.tar && install -o dev -g dev -m 644 /tmp/test-image.tar /home/dev/test-image.tar
+  retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/test-image.tar" /tmp/test-image.tar && install -o 2000 -g 2000 -m 644 /tmp/test-image.tar /home/dev/test-image.tar
 fi
 
 rm -f /tmp/test-image.tar

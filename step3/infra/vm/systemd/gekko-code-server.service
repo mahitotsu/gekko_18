@@ -2,20 +2,21 @@
 Description=code-server for the developer
 After=network-online.target home-dev-work.mount
 [Service]
-User=dev
-Group=dev
+# 番号で指す。名前は、起動処理が利用者名に変える（bootstrap.sh）
+User=2000
+Group=2000
 WorkingDirectory=/home/dev/work
 EnvironmentFile=/etc/gekko/code-server.env
 Environment=PATH=/opt/claude-code/bin:/usr/local/bin:/usr/bin:/bin
 # Marketplace（Open VSX）を無効にする。--extensions-dir を root の所有にしても、web 拡張機能は
-# dev の設定に登録され、ブラウザーの中で動いてしまう（C24）
+# 開発者の設定に登録され、ブラウザーの中で動いてしまう（C24）
 Environment='EXTENSIONS_GALLERY={"serviceUrl":""}'
 ExecStart=/opt/code-server/bin/code-server --bind-addr 127.0.0.1:8080 --auth none \
   --disable-file-downloads --disable-file-uploads --disable-telemetry --disable-update-check \
   --extensions-dir /opt/code-server-ext /home/dev/work
 # code-server が止まったら VM を終了する（設計書 4-3）。端末の Claude Code も一緒に止まるので、VM を残す理由がない。
 # 再起動はしない。終了（terminate）のイベントで、リフレッシュトークンも失効する（設計書 5 章）。
-# 調べるために VM を残したいときは、root で /etc/gekko/keep-vm を作る（dev は作れない）。
+# 調べるために VM を残したいときは、root で /etc/gekko/keep-vm を作る（開発者は作れない）。
 Restart=no
 ExecStopPost=+/bin/sh -c '[ -e /etc/gekko/keep-vm ] || /usr/bin/systemctl poweroff --no-block'
 [Install]

@@ -301,6 +301,11 @@ class UsersTest(unittest.TestCase):
         self.assertFalse(self.call("drop", "dev-c")["ok"])
         self.assertEqual(self.a.params, {})
 
+    def test_names_used_by_the_os_are_refused(self):
+        for user in ("root", "nginx", "tokenproxy", "ssm-user", "wheel"):
+            self.assertFalse(self.call("add", user)["ok"], user)
+        self.assertEqual((self.a.params, self.a.cognito), ({}, {}))
+
     def test_idle_minutes_is_an_override_that_can_be_dropped(self):
         self.call("add", "dev-c", idle_minutes=2)
         self.assertEqual(self.conf("dev-c")["idle_timeout_seconds"], 120)

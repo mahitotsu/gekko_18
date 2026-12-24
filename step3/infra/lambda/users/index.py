@@ -38,6 +38,14 @@ TOKEN_MINUTES = int(E["ACCESS_TOKEN_MINUTES"])
 IPS = [str(ipaddress.ip_address(E["IP_FIRST"]) + i)
        for i in range(int(ipaddress.ip_address(E["IP_LAST"])) - int(ipaddress.ip_address(E["IP_FIRST"])) + 1)]
 USER_RE = re.compile(r"[a-z][a-z0-9-]{0,29}[a-z0-9]")
+# VM の OS ユーザーも利用者名にするので、VM で使用済みのユーザーとグループの名前は断る（2026-12-24 に /etc/passwd と /etc/group で確かめた。
+# ssm-user は、SSM Agent がセッションのときに作る）
+RESERVED = set("""
+adm audio bin cdrom chrony cwagent daemon dbus dialout disk ec2-instance-connect ec2-user floppy ftp games halt input kmem kvm
+libstoragemgmt lock lp mail man mem nginx nobody operator render root rpc rpcuser screen sgx shutdown sshd ssm-user stapdev stapsys
+stapunpriv stapusr sync sys systemd-coredump systemd-journal systemd-network systemd-oom systemd-resolve systemd-timesync tape
+tcpdump tokenproxy tty users utempter utmp video wheel
+""".split())
 
 iam = boto3.client("iam")
 efs = boto3.client("efs")
@@ -181,6 +189,8 @@ def _record(user, ip, action):
 
 # ---- 操作
 def add(user, idle_minutes=None):
+    if user in RESERVED:
+        raise Refused(f"{user} は VM の OS が使う名前なので、別の名前にする")
     if idle_minutes is not None and not (isinstance(idle_minutes, int) and 2 <= idle_minutes <= 1440):
         raise Refused("idle_minutes は 2〜1440 の整数")  # code-server は 60 秒以下を受け付けない
     needs_password = _cognito_user(user)
