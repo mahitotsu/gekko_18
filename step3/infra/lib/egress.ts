@@ -5,9 +5,12 @@ import { PocConfig } from './config.js';
  * `*.example.com` はサブドメインだけ、`example.com` はその名前だけを表す。
  */
 export interface EgressLists {
-  /** VM が Squid を通って行ける先（443 番だけ）。自分の Gateway の 2 つは、proxy/start.sh が起動時に足す。 */
+  /**
+   * VM が Squid を通って行ける先（443 番だけ）。自分の Gateway の 2 つは、proxy/start.sh が起動時に足す。
+   * GitHub は入れない。git は git proxy（proxy/git.conf）を通り、GitHub の API は Gateway の MCP を使う。
+   */
   readonly squid: string[];
-  /** 許可リストのワイルドカードに入るが、止める先。 */
+  /** 名前を挙げて止める先。許可リストを広げても、止まったままにする。 */
   readonly blocked: string[];
   /** 名前だけを引ける先。VM からは、Squid を通っても行けない。 */
   readonly dnsOnly: string[];
@@ -21,7 +24,6 @@ export function egressLists(cfg: PocConfig, region: string, account: string): Eg
       // *.amazonaws.com は使わない。他人の S3 バケットや Gateway にも届くため
       aws('ssm'), aws('ssmmessages'), aws('ec2messages'), aws('monitoring'),
       `${cfg.prefix}-${account}.auth.${region}.amazoncognito.com`, // サインインとトークンの取り直し
-      'github.com', '*.github.com', '*.githubusercontent.com', // git（4-12）
       'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
       'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
     ],
@@ -35,7 +37,8 @@ export function egressLists(cfg: PocConfig, region: string, account: string): Eg
       // S3 はエンドポイントを通る。行ける先は、エンドポイントのポリシーが絞る
       aws('s3'), `*.s3.${region}.amazonaws.com`, `al2023-repos-${region}-de612dc2.s3.dualstack.${region}.amazonaws.com`,
       `*.efs.${region}.amazonaws.com`,
-      aws('acm'), aws('logs'), // proxy の EC2 が使う（証明書の書き出しと、Squid の記録）
+      aws('acm'), aws('logs'), // proxy の EC2 が使う（証明書の書き出しと、Squid と git proxy の記録）
+      'github.com', 'api.github.com', // git proxy と、そのトークンの取り直しが使う
     ],
   };
 }

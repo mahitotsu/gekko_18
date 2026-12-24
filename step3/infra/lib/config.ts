@@ -23,7 +23,7 @@ export interface PocConfig {
    */
   readonly githubProvider: string;
   readonly githubTools: string[];
-  /** GitHub へ書き込むツールを許すリポジトリ（owner/repo）。Cedar が引数と照らす（C52）。 */
+  /** GitHub への書き込みを許すリポジトリ（owner/repo）。MCP のツールは Cedar が（C52）、push は git proxy が照らす。1 つの組織のものだけを並べる。 */
   readonly githubRepos: string[];
   /** AWS MCP Server に SigV4 で署名するときのサービス名（文書で確かめていない。C39 で確かめる）。 */
   readonly awsMcpService: string;
@@ -49,6 +49,8 @@ export interface PocConfig {
   readonly vmZone: string;
   /** VM から見た、出口の Squid の名前。2 段の名前にして、利用者名とぶつからないようにする。 */
   readonly egressName: string;
+  /** VM から見た、git proxy の名前。 */
+  readonly gitName: string;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -59,6 +61,8 @@ export function readConfig(app: App): PocConfig {
   const cfg = read(app);
   // code-server は 60 秒以下の値を受け付けず、起動に失敗する（そのまま VM も終了する）
   if (!(cfg.idleTimeoutMinutes >= 2)) throw new Error('gekko:idleTimeoutMinutes must be 2 or more');
+  // nginx の設定とコマンドの引数に入れるので、形を確かめる
+  for (const r of cfg.githubRepos) if (!/^[\w-]+\/[\w.-]+$/.test(r)) throw new Error(`gekko:githubRepos must be owner/repo: ${r}`);
   return cfg;
 }
 
@@ -90,6 +94,7 @@ function read(app: App): PocConfig {
     proxyName: `gekko18-proxy.${get('hostedZone', 'mahitotsu.com')}`,
     vmZone: 'vm.gekko18.internal',
     egressName: 'egress.proxy.vm.gekko18.internal',
+    gitName: 'git.proxy.vm.gekko18.internal',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

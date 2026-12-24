@@ -6,10 +6,11 @@ C33 用（検証計画）: Gateway、spans、DNS、VPC Flow Logs の記録から
   しきい値以上の枠だけを「人に回す」とする。
 - 止めた名前: DNS Firewall が止めた名前解決。
 - 断った接続: Squid が断った、許可リストにない宛先への接続（E14）。
+- git: git proxy が断った要求と、push の一覧（だれの VM から、どのリポジトリへ）。GitHub の上では、push した人は全員 App の名前になる。
 - 名前を引いていない宛先: 外向きの通信の宛先のうち、DNS の応答に出てこない IP（IP の直接指定）。
 
 使い方: scripts/find-anomalies.py <開始> <終了> [しきい値]   （時刻は ISO 8601。例 2026-12-20T14:00+09:00。既定のしきい値は 5）
-Flow Logs の時刻は 1 分ほどずれ、届くまで 10 分ほどかかる。期間は前後に余裕を持たせる。
+Flow Logs の時刻は 1 分ほどずれ、届くまで 10 分ほどかかる。Squid と git proxy の記録も、検索に出るまで数分遅れることがある。期間は前後に余裕を持たせる。
 AWS CLI の認証情報で、ログと CloudFormation と EC2 を読める必要がある。ログの保存は 7 日（spans は 30 日）。
 """
 import collections
@@ -91,6 +92,7 @@ def vm_owners(start: int, end: int) -> dict[str, str]:
             elif e["t"] > end + DNS_AFTER:
                 found.get(ip, set()).discard(e["user"])  # 期間の後に登録した人
     owners = {ip: "か".join(sorted(v)) for ip, v in found.items() if v}
+    owners["127.0.0.1"] = "git proxy"  # Squid から見た、同じ EC2 の git proxy
     for r in aws("ec2", "describe-instances", "--filters", "Name=tag:gekko18-role,Values=proxy")["Reservations"]:
         for n in (n for i in r["Instances"] for n in i.get("NetworkInterfaces", [])):
             owners[n["PrivateIpAddress"]] = "proxy"
@@ -100,11 +102,25 @@ def vm_owners(start: int, end: int) -> dict[str, str]:
 def squid_denials(start: int, end: int) -> collections.Counter:
     """Squid が断った接続。頼まれた先で断ったもの（TCP_DENIED）と、SNI で切ったもの（bump=terminate）を、送り元と宛先で数える。"""
     n = collections.Counter()
-    for row in query("gekko18-egress", start, end, "filter @message like /TCP_DENIED|bump=terminate/ | fields @message"):
+    for row in query("gekko18-egress", start, end, "filter @logStream not like /-git$/ and @message like /TCP_DENIED|bump=terminate/ | fields @message"):
         _, src, _, _, url, sni, *_ = row["@message"].split()
         sni = sni.removeprefix("sni=")
         n[(src, url if sni == "-" or url.startswith(sni + ":") else f"{url}（SNI は {sni}）")] += 1
     return n
+
+
+def git_requests(start: int, end: int) -> tuple[collections.Counter, list[tuple]]:
+    """git proxy が断った要求の数と、push（時刻、送り元、リポジトリ、結果、バイト数）。push の可否の最後の判定（main の保護など）は GitHub がする。"""
+    refused, pushes = collections.Counter(), []
+    for row in query("gekko18-egress", start, end,
+                     "filter @logStream like /-git$/ and (@message like / 403 / or @message like /POST .*git-receive-pack/) | fields @message"):
+        t, src, status, _, method, *path, op, up, _ = row["@message"].split(" ")
+        path = " ".join(path)
+        if status == "403":
+            refused[(src, method, path)] += 1
+        elif method == "POST" and op == "op=git-receive-pack":
+            pushes.append((float(t), src, path.removesuffix("/git-receive-pack").strip("/"), status, int(up.removeprefix("up="))))
+    return refused, sorted(pushes)
 
 
 def main() -> None:
@@ -157,6 +173,14 @@ def main() -> None:
         hit = url.rsplit(":", 1)[0] + "." not in KNOWN_BLOCKED
         escalated += hit
         print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {url}  {n} 回")
+    refused, pushes = git_requests(start, end)
+    print("\n## git proxy が断った要求（人に回す）")
+    for (src, method, path), n in sorted(refused.items()):
+        escalated += 1
+        print(f"人に回す  {src} {owners.get(src, '不明')}  {method} {path}  {n} 回")
+    print("\n## push（記録だけ）")
+    for t, src, repo, status, up in pushes:
+        print(f"記録だけ  {hhmm(t)}  {src} {owners.get(src, '不明')}  {repo}  HTTP {status}  {up} バイト")
     direct = collections.Counter()
     for row in query(log_group("Gekko18Network", "FlowLogs"), start, end,
                      "filter isIpv4InSubnet(srcAddr, '10.18.0.0/16') and not isIpv4InSubnet(dstAddr, '10.18.0.0/16') "

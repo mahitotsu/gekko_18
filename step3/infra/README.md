@@ -138,9 +138,9 @@ PoC では、費用と試行の手間を減らした。本番の前に、設計�
 
 - **C47（VM の外から呼ぶ）:** 利用者のクライアント `gekko18-vm-<利用者>` の戻り先に、`http://localhost:8765/callback` を一時的に足す。自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行する。終わったら、戻り先を外す。
 - **GitHub のツール:** 使うツールは `gekko:githubTools` で、書き込みを許すリポジトリは `gekko:githubRepos` に `owner/repo` で書く。大文字と小文字も区別する。
-- **git push:** 開発者は、fine-grained PAT（対象のリポジトリだけ、Contents の読み書きだけ）を、端末で `~/.git-credentials` に置く。AI の会話に PAT を渡さない。山 3 で要らなくなる。
+- **git push:** VM に認証情報は要らない。git proxy が付ける。管理者が、先に [6-3](#6-3-git-proxy-の-github-app-は管理者が-1-度だけ作る) の GitHub App を登録しておく。
 - **利用の可視化（C48）:** CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。
-- **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid と DNS Firewall が止めた宛先を、開発者ごとに出す。
+- **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid、git proxy、DNS Firewall が止めたものと、push の一覧を、開発者ごとに出す。
 
 ### 6-1. GitHub の OAuth アプリは 1 度だけ作り、検証の間ずっと使う
 OAuth アプリと credential provider は、スタックの外に置く。`cdk destroy` でも `cleanup.sh` でも消えないので、スタックを作り直しても同じものを使う。
@@ -172,7 +172,39 @@ OAuth アプリと credential provider は、スタックの外に置く。`cdk 
 
 VM の中では、`HTTPS_PROXY` などの環境変数が Squid を指す。環境変数を読まないソフトは、Squid の場所を自分の設定で教えるまで、外へ出られない。
 
+### 6-3. git proxy の GitHub App は、管理者が 1 度だけ作る
+git proxy は、この App のトークンで、許可したリポジトリに push する。6-1 の OAuth アプリは MCP 用で、別のものである。
+
+組織 `gekko-18-org` の Settings → Developer settings → GitHub Apps → New GitHub App を開き、次の値を入れる。
+
+| 項目 | 値 |
+|---|---|
+| GitHub App name | `gekko18-git-proxy`（使われていれば別名） |
+| Homepage URL | `https://gekko18.mahitotsu.com` |
+| Callback URL と、利用者の認可の項目 | 空、オフのまま |
+| Webhook の Active | オフ |
+| Repository permissions | Contents を Read and write にする。ほかは No access のまま（Metadata の Read-only は自動で付く） |
+| Where can this GitHub App be installed? | Only on this account |
+
+1. **Client ID を控える:** 作成後の画面に出る。
+2. **秘密鍵を作る:** 同じ画面の Generate a private key を押すと、`.pem` がダウンロードされる。AI の会話に中身を貼らない。
+3. **リポジトリに入れる:** 左の Install App で `gekko-18-org` を選び、Only select repositories で、`gekko:githubRepos` に書いたリポジトリだけを選ぶ。
+4. **登録する:** `step3/infra` で `scripts/github-app.sh <Client ID> <.pem のパス>` を実行する。GitHub で使えるかを確かめてから、SSM に置く。
+5. **手元の `.pem` を消す。**
+
+- **main の保護:** ルールセットの bypass list に、この App を入れない。
+- **リポジトリを足すとき:** App の設定でリポジトリを足し、`gekko:githubRepos` にも書いて、Gekko18Network と Gekko18Gateway をデプロイする。反映の仕方は 6-2 の手順 4 と同じである。
+- **鍵を替えるとき:** 新しい鍵を作って手順 4 を実行し、push できることを確かめてから、GitHub で古い鍵を消す。proxy は 30 分以内に新しい鍵を読む。
+- **push できないとき:** proxy の EC2 で `journalctl -u gekko-git-token` を見る。
+
 ## 7. つまずきやすい点
+**git**
+- **push が `this repository is read-only from here` で断られる:** 許可したリポジトリではない。要るなら 6-3 の手順で足す。
+- **`GitHub refused` と出る:** 非公開のリポジトリか、名前の誤りか、App の登録がない。proxy の EC2 で `journalctl -u gekko-git-token` を見る。
+- **コンテナの中の git が証明書のエラーになる:** URL の読み替えが渡っていない。`docker run -v /etc/gitconfig:/etc/gitconfig:ro` で渡す。
+- **`gh`、リリースの取得、Git LFS が使えない:** VM からは GitHub に直接つながらない。PR などの操作は、MCP を使う。
+- **git proxy の設定を変えた:** 配る前に、置き換えた後の設定を Amazon Linux 2023 のコンテナで `nginx -t` に通す。
+
 **出口**
 - **`blocked-by-gekko18-egress` という証明書のエラーが出る:** 許可リストにない宛先である。要るなら 6-2 の手順で足す。
 - **接続が時間切れになる:** ソフトが Squid を通っていない。`HTTPS_PROXY` を読むか、ソフトの proxy の設定を確かめる。

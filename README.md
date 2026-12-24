@@ -6,14 +6,14 @@
 - **進め方:** 統制の層を段階ごとに足し、各段階で「守れること」と「防げないこと」を確かめる。防げないことの一覧のうち、求める環境に要るものを選び、次の段階で層を足す。
 - **何を実現するか:** [docs/concept.md](docs/concept.md) に、求める環境の要件と、実現しないことを書く。次の段階で何を作るかを選ぶときに読む。
 - **どう統制するか:** [docs/principles.md](docs/principles.md) に、AI の操作を「止める」「任せる」「記録する」に分ける原則を書く。設計で個々の操作の扱いを決めるときに読む。
-- **今の段階:** 段階 3 の途中である。入口の組み替え、デプロイなしで開発者を増やす仕組み、VM から外への出口の制限を作った。残りは、git の認証情報の切り離しである。
+- **今の段階:** 段階 3 を測り終えた。入口の組み替え、デプロイなしで開発者を増やす仕組み、VM から外への出口の制限、git の認証情報の切り離しを作った。機密のコードを置く前に、残るリスクの扱いを決める。
 
 ## 段階
 | 段階 | 範囲 | 状態 | 文書 |
 |---|---|---|---|
 | step1 | EC2、AgentCore Gateway、AgentCore Identity、OS のユーザー分け | PoC を測り終えた | [設計書](step1/docs/blueprint.md)、[検証計画](step1/docs/poc-plan.md)、[結果](step1/docs/poc-results.md)、[CDK](step1/infra/README.md) |
 | step2 | すぐ使い始められる入口。ランディングページ、VM の動的な起動、起動の待ちの短縮、Codex | PoC を測り終えた | [設計書](step2/docs/blueprint.md)、[検証計画](step2/docs/poc-plan.md)、[結果](step2/docs/poc-results.md)、[CDK](step2/infra/README.md) |
-| step3 | 外への出口の制限と、git の認証情報の切り離し。その前に、入口の部品を減らし、開発者を動的に登録できるようにする | 入口、登録、出口を作って測った。git はこれから | [設計書](step3/docs/blueprint.md)、[検証計画](step3/docs/poc-plan.md)、[結果](step3/docs/poc-results.md)、[検討材料](step3/docs/options.md)、[CDK](step3/infra/README.md) |
+| step3 | 外への出口の制限と、git の認証情報の切り離し。その前に、入口の部品を減らし、開発者を動的に登録できるようにする | PoC を測り終えた | [設計書](step3/docs/blueprint.md)、[検証計画](step3/docs/poc-plan.md)、[結果](step3/docs/poc-results.md)、[検討材料](step3/docs/options.md)、[CDK](step3/infra/README.md) |
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。

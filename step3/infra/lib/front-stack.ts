@@ -28,7 +28,7 @@ export interface FrontStackProps extends StackProps {
 /**
  * 全開発者に共通の入口（段階 3 の設計書）。
  * - Web function: チームの Web サイト、サインイン、VM と proxy の EC2 の起動、VM の終了。起動の権限はここだけが持つ。
- * - proxy の EC2 1 台: VM の入口の reverse proxy（nginx）と、VM の出口の forward proxy（Squid）。VM がある間だけ動く。Web function が起動し、終了時の Lambda（Identity スタック）が止める。
+ * - proxy の EC2 1 台: VM の入口の reverse proxy（nginx）、VM の出口の forward proxy（Squid）、VM の git に認証情報を付ける git proxy（nginx）。VM がある間だけ動く。Web function が起動し、終了時の Lambda（Identity スタック）が止める。
  * - CloudFront 2 つ: <domain> を Web function に、*.<domain> を proxy の EC2 に渡す。
  */
 export class FrontStack extends Stack {
@@ -60,7 +60,11 @@ export class FrontStack extends Stack {
     proxyRole.addToPolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'], resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/gateway/*`],
     }));
-    // Squid の記録。どの VM が、どのホストに出たか、断られたか（E14）
+    // git proxy が使う GitHub App の Client ID と秘密鍵。scripts/github-app.sh が置く。読むのは root だけ（nginx、Squid、git proxy は IMDS に届かない）
+    proxyRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'], resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${cfg.paramPrefix}/github-app/*`],
+    }));
+    // Squid と git proxy の記録。どの VM が、どのホストに出たか、断られたか（E14）
     const egressLog = new logs.LogGroup(this, 'EgressLogs', {
       logGroupName: `${cfg.prefix}-egress`, retention: logs.RetentionDays.ONE_WEEK, removalPolicy: RemovalPolicy.DESTROY,
     });

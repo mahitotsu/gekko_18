@@ -89,7 +89,7 @@ export class NetworkStack extends Stack {
     });
 
     // --- proxy の EC2（Front スタック）のセキュリティグループ。論理 ID と説明は段階 2 のまま（変えると置き換えになる）。VM のグループが参照するので、ここに置く。
-    // 受信は CloudFront からの 443 と、VM からの 3128（Squid。規則は Users スタックが足す）。送信は VM への 80 と、443（Squid の先と AWS）
+    // 受信は CloudFront からの 443 と、VM からの 3128（Squid）と 3129（git proxy）。VM の分の規則は Users スタックが足す。送信は VM への 80 と、443（Squid の先と AWS）
     this.proxySg = new ec2.SecurityGroup(this, 'RelaySg', { vpc: this.vpc, allowAllOutbound: false, description: 'Relay nginx in front of the VMs' });
     const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
     this.proxySg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(443), 'CloudFront origin-facing');
@@ -125,6 +125,8 @@ export class NetworkStack extends Stack {
     // proxy の EC2 が起動のたびに取る設定。利用者の一覧は入れない（VM の IP は、nginx がプライベートゾーンで引く）
     const values: Record<string, string> = {
       DOMAIN_RE: cfg.domain.replaceAll('.', '\\.'), VM_ZONE: cfg.vmZone, PARAM_PREFIX: cfg.paramPrefix, EGRESS_LOG: `${cfg.prefix}-egress`,
+      REGION: this.region, VM_CIDR: this.vpc.selectSubnets({ subnetGroupName: 'vm' }).subnets[0]!.ipv4CidrBlock,
+      REPOS: cfg.githubRepos.join(' '), REPO_MAP: cfg.githubRepos.map((r) => `"${r}" 1;`).join('\n    '),
     };
     const proxyFile = (name: string) => s3deploy.Source.data(name,
       readFileSync(path.join(import.meta.dirname, '..', 'proxy', name), 'utf8').replace(/@([A-Z_]+)@/g, (_, key: string) => {
@@ -134,7 +136,7 @@ export class NetworkStack extends Stack {
     new s3deploy.BucketDeployment(this, 'ProxyFiles', {
       destinationBucket: this.artifactBucket,
       destinationKeyPrefix: 'proxy/',
-      sources: [...['nginx.conf', 'start.sh', 'squid.conf', 'cloudwatch-agent.json'].map(proxyFile),
+      sources: [...['nginx.conf', 'start.sh', 'squid.conf', 'cloudwatch-agent.json', 'git.conf', 'git-token.py'].map(proxyFile),
         s3deploy.Source.data('allow.txt', squidDomains(lists.squid)),
         s3deploy.Source.data('blocked.txt', squidDomains(lists.blocked))],
       prune: true,

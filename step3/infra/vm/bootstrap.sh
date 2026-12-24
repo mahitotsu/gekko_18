@@ -1,6 +1,6 @@
 #!/bin/bash
 # VM の起動時に root で 1 回動く（user data から呼ぶ）。設計書の 4-2〜4-4、4-10〜4-12、5 章を VM の中に作る。
-# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET, GEKKO_PROXY（出口の Squid の host:port）
+# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET, GEKKO_PROXY（出口の Squid の host:port）, GEKKO_GIT（git proxy の host:port）
 # 誰の環境かは、起動した Web function が付けた Owner タグを、インスタンスメタデータから読む。
 # ソフトは AMI に焼いてある（vm/bake.sh、Image Builder）。焼いていない AMI なら、先に bake.sh を動かす。
 # 段階ごとに GEKKO_TS の行で時刻を出す（起動の待ちの内訳を測るため）。
@@ -16,10 +16,10 @@ retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
-# ---- 外への道は、proxy の EC2 の Squid だけ。S3 はエンドポイント、メタデータと自分自身へは直接つなぐ。
+# ---- 外への道は、proxy の EC2 の Squid と git proxy だけ。S3 はエンドポイント、メタデータと自分自身へは直接つなぐ。
 # この設定は道順を教えるだけで、守りではない。変えても、経路とセキュリティグループが止める
 S3=s3.$GEKKO_REGION.amazonaws.com
-NO_PROXY_HOSTS=localhost,127.0.0.1,169.254.169.254,$S3,.$S3,.s3.dualstack.$GEKKO_REGION.amazonaws.com
+NO_PROXY_HOSTS=${GEKKO_GIT%:*},localhost,127.0.0.1,169.254.169.254,$S3,.$S3,.s3.dualstack.$GEKKO_REGION.amazonaws.com
 install -d -m 755 /etc/gekko
 cat > /etc/gekko/proxy.env <<EOF
 HTTP_PROXY=http://$GEKKO_PROXY
@@ -138,6 +138,14 @@ print(json.dumps(s, indent=2))
 PY
 chmod 644 /etc/claude-code/managed-settings.json
 git config --system core.hooksPath /etc/gekko/git-hooks
+# GitHub の URL を、git proxy に読み替える。認証情報は git proxy が付けるので、VM には要らない。
+# この設定も道順を教えるだけで、守りではない。消しても、GitHub への直接の通信は Squid が断る
+for u in https://github.com/ git@github.com: ssh://git@github.com/; do
+  git config --system --add "url.http://$GEKKO_GIT/.insteadOf" "$u"
+done
+# コミットの作者の既定値。開発者は ~/.gitconfig で変えられる
+git config --system user.name "$GEKKO_USER"
+git config --system user.email "$GEKKO_USER@example.com"
 
 # ---- トークンプロキシ（4-11、5 章）: 設定は root:tokenproxy 640。web クライアントは公開クライアント（PKCE）で、秘密はない。トークンはファイルに置かない
 install -d -o root -g tokenproxy -m 750 /etc/tokenproxy

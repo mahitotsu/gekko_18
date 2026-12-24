@@ -172,15 +172,7 @@ GitHub の MCP は、Gateway が AWS の側から GitHub を呼ぶので、git p
 作り終えた。決まった形は [設計書](blueprint.md) の 5 章に、測った結果は [結果](poc-results.md) の 4 章に書いた。
 
 ### 6-3. 山 3: git proxy
-**山 2 の結果を見て決めること**
-- トークンの取り方、公開リポジトリの読み取り、push した人の残し方。
-
-**今の案**
-- **トークン:** GitHub App のトークンを使う。
-- **git の向け方:** VM の git の標準の設定（`insteadOf`）で、GitHub の URL を git proxy に読み替える。設定は案内にすぎず、消されても、GitHub への直行は Squid が拒む。
-- **GitHub 宛ての見分け:** Squid は、git proxy からの接続だけを許す。`api.github.com` も VM からは拒む。
-- **迂回を止める:** proxy の EC2 の OS のファイアウォールで、次の 2 つを止める。git proxy が Squid を通らずに外へ出ることと、ほかのプロセスが GitHub 宛ての許可を使うことである。
-- **止まる見込みのもの:** コンテナの中の git には、同じ設定を渡す必要がある。`curl` でのリリースの取得と `gh` コマンドは止まる。要るものは、ふつうに開発して見つける（E10）。
+作り終えた。決まった形と、専用の proxy を git だけに限る決まりは [設計書](blueprint.md) の 6 章に、測った結果は [結果](poc-results.md) の 5 章に書いた。退けた案は、設計書の 8 章にある。
 
 ## 付録 A. Squid と Network Firewall の比較
 Squid を選ぶ基準は、次の 5 つである。
