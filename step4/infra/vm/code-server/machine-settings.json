@@ -1,0 +1,5 @@
+{
+  "terminal.integrated.copyOnSelection": true,
+  "claudeCode.disableLoginPrompt": true,
+  "chat.disableAIFeatures": true
+}

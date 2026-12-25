@@ -1,0 +1,27 @@
+{
+  "kind": "grid",
+  "title": "ランタイムが VM に入るまで",
+  "desc": "管理者は、道具の mise だけを共通の AMI に焼く。ランタイムは焼かない。開発者がリポジトリを clone すると、mise.toml と mise.lock に、使う版とチェックサムが書いてある。VM の mise は、それを読み、Squid を通して配布元から Node.js と Python を取る。Squid は、取得だけを、決めたパスにだけ通す。",
+  "nodes": [
+    { "id": "admin", "row": 0, "col": 0, "lines": ["管理者", "全員に共通のもの"], "shape": "actor" },
+    { "id": "dev", "row": 0, "col": 1, "lines": ["開発者と AI", "プロジェクトの版"], "shape": "actor" },
+    { "id": "ami", "row": 1, "col": 0, "lines": ["共通の AMI", "mise だけを焼く"], "shape": "store" },
+    { "id": "repo", "row": 1, "col": 1, "lines": ["リポジトリ", "mise.toml と mise.lock"], "shape": "store" },
+    { "id": "vm", "row": 2, "col": 1, "lines": ["開発者の VM の mise", "書かれた版を入れる"], "cls": "k1" },
+    { "id": "squid", "row": 3, "col": 1, "lines": ["Squid", "パスまで絞る"], "cls": "k2" },
+    { "id": "src", "row": 3, "col": 2, "lines": ["配布元", "nodejs.org、GitHub"] }
+  ],
+  "edges": [
+    { "from": "admin", "to": "ami", "label": "作る", "dashed": true },
+    { "from": "dev", "to": "repo", "label": "版を書く", "dashed": true },
+    { "from": "ami", "to": "vm", "label": "起動する" },
+    { "from": "repo", "to": "vm", "label": "clone する" },
+    { "from": "vm", "to": "squid", "label": "配布物を頼む" },
+    { "from": "squid", "to": "src", "label": "取得だけ" }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "段階 4 で足したもの" },
+    { "cls": "k2", "name": "段階 4 で規則を足したもの" }
+  ],
+  "note": "実線は通信とファイルの流れ、破線は人が行う操作。"
+}

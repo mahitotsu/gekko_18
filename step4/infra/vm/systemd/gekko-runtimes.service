@@ -1,0 +1,14 @@
+[Unit]
+Description=Install the runtimes written in the repositories of the developer
+RequiresMountsFor=/home/dev/work
+After=gekko-code-server.service
+[Service]
+Type=oneshot
+User=2000
+Group=2000
+EnvironmentFile=/etc/gekko/proxy.env
+Environment=PATH=/home/dev/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+# エディターと AI の動きを優先する
+Nice=10
+ExecStart=/bin/bash /usr/local/lib/gekko/install-runtimes.sh
+# enable しない。起動処理が、選択を見て始める（bootstrap.sh）
