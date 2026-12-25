@@ -94,8 +94,8 @@
     },
     {
       "id": "squid",
-      "row": 3,
-      "col": 0,
+      "row": 4,
+      "col": 1,
       "lines": [
         "Squid の 3128 番",
         "TLS を解いて判定する"
@@ -105,7 +105,7 @@
     {
       "id": "net",
       "row": 4,
-      "col": 0,
+      "col": 2,
       "lines": [
         "公開レジストリ、GitHub",
         "取得と、許可した push"
@@ -113,8 +113,8 @@
     },
     {
       "id": "adm",
-      "row": 4,
-      "col": 1,
+      "row": 3,
+      "col": 0,
       "lines": [
         "Squid の 3130 番",
         "ホスト名だけで判定する"
@@ -124,7 +124,7 @@
     {
       "id": "aws",
       "row": 4,
-      "col": 2,
+      "col": 0,
       "lines": [
         "Gateway、Cognito",
         "SSM など AWS の 4 つ"
@@ -146,7 +146,7 @@
     {
       "from": "reg",
       "to": "nginx",
-      "label": "名前を答える"
+      "label": "VM の名前"
     },
     {
       "from": "dev",
@@ -187,12 +187,12 @@
     {
       "from": "squid",
       "to": "net",
-      "label": "許可した操作だけ"
+      "label": "許可分だけ"
     },
     {
       "from": "vm",
       "to": "adm",
-      "label": "root とトークンプロキシ"
+      "label": "管理用"
     },
     {
       "from": "adm",
