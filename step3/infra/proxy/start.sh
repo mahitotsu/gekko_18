@@ -1,16 +1,16 @@
 #!/bin/bash
 # proxy の EC2 が起動するたびに、root で動く（gekko-proxy.service から呼ばれる）。
-# 設定と証明書を取り直してから、Squid（VM の出口）、git proxy、nginx（VM の入口）を動かす。
+# 設定と証明書を取り直してから、Squid（VM の出口）、nginx（VM の入口）を動かす。
 # 入力は /etc/gekko/proxy.env の REGION、BUCKET、CERT_ARN。
 set -euxo pipefail
 export AWS_DEFAULT_REGION=$REGION
 F=/run/gekko-proxy
 aws s3 cp --recursive "s3://$BUCKET/proxy/" "$F/"
 # 足りないソフトは、最初の起動のときだけ入れる。版は、AMI が指すリポジトリで決まる
-rpm -q squid amazon-cloudwatch-agent socat || dnf install -y squid amazon-cloudwatch-agent socat
+rpm -q squid amazon-cloudwatch-agent || dnf install -y squid amazon-cloudwatch-agent
 
 # ---- nginx と Squid を破られても、EC2 のロールの認証情報を取られないようにする（E12）。サービスの単位で効く
-# 入口の nginx には localhost も断る。git proxy だけに許した GitHub 宛ての道を、使わせない（E21）
+# 入口の nginx には localhost も断る。同じ EC2 の Squid を踏み台にさせない（E21）
 service_deny() {
   install -d -m 755 "/etc/systemd/system/$1.service.d"
   printf '[Service]\nIPAddressDeny=%s\nRestart=on-failure\nRestartSec=5\n' "$2" > "/etc/systemd/system/$1.service.d/gekko.conf"
@@ -23,56 +23,36 @@ systemctl daemon-reload
 host_of() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text | sed -E 's|^https://([^/:]+).*|\1|'; }
 INFERENCE_HOST=$(host_of @PARAM_PREFIX@/gateway/inference-url)
 MCP_HOST=$(host_of @PARAM_PREFIX@/gateway/mcp-url)
-{ cat $F/allow.txt; echo "$INFERENCE_HOST"; echo "$MCP_HOST"; } > /etc/squid/allow.txt
-install -m 644 $F/blocked.txt $F/squid.conf /etc/squid/
+{ cat $F/admin.txt; echo "$INFERENCE_HOST"; echo "$MCP_HOST"; } > /etc/squid/admin.txt
+install -m 644 $F/read.txt $F/blocked.txt $F/squid.conf /etc/squid/
+# TLS を解くための CA。最初の起動で作る。秘密鍵はこの EC2 から出さず、証明書だけを VM が読む場所に置く。
+# VM は Squid が応えてから読むので、Squid より先に置く
+if [ ! -f /etc/squid/ca.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=gekko18-egress CA" -addext basicConstraints=critical,CA:TRUE,pathlen:0 \
+    -addext keyUsage=critical,keyCertSign,cRLSign -keyout /etc/squid/ca.key -out /etc/squid/ca.new
+  mv /etc/squid/ca.new /etc/squid/ca.pem
+fi
+aws ssm put-parameter --name @PARAM_PREFIX@/egress-ca --type String --overwrite --value file:///etc/squid/ca.pem > /dev/null
+# Squid が作る証明書の置き場。起動のたびに作り直す
+rm -rf /var/spool/squid/ssl_db
+install -d -o squid -g squid -m 750 /var/spool/squid
+runuser -u squid -- /usr/lib64/squid/security_file_certgen -c -s /var/spool/squid/ssl_db -M 4MB
+# git のトークンの置き場所。メモリーの上に置き、root と Squid だけが読める
+install -d -o root -g squid -m 750 /run/gekko-squid-git
+install -D -m 755 $F/git-auth.sh /usr/local/lib/gekko/git-auth.sh
 # 断った接続にだけ見せる、仮の証明書。名前で、止めたのが誰かを知らせる
 [ -f /etc/squid/blocked.key ] || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=blocked-by-gekko18-egress \
   -keyout /etc/squid/blocked.key -out /etc/squid/blocked.pem
-chown root:squid /etc/squid/blocked.key && chmod 640 /etc/squid/blocked.key
+chown root:squid /etc/squid/blocked.key /etc/squid/ca.key && chmod 640 /etc/squid/blocked.key /etc/squid/ca.key
 squid -k parse
 systemctl restart squid
 echo "gekko egress ready"
 
-# ---- git proxy。VM の git に認証情報を持たせず、push 先を許可したリポジトリに絞る（E17、E18）
-# つなげる相手は、localhost（Squid）と VM だけ。破られても、Squid を通らずに外へは出られない（E21）
-id gitproxy || useradd --system --no-create-home --shell /sbin/nologin gitproxy
-install -d -m 755 /etc/gekko-git /usr/local/lib/gekko
-install -m 644 $F/git.conf /etc/gekko-git/nginx.conf
+# ---- git のトークン。VM の git に認証情報を持たせず、許可したリポジトリへの通信にだけ Squid が付ける（E17、E18）
 install -m 755 $F/git-token.py /usr/local/lib/gekko/
-# トークンの置き場所。メモリーの上に置き、root と gitproxy だけが読める。まだなければ、トークンなしで始める
-install -d -o root -g gitproxy -m 750 /run/gekko-git-token
-[ -f /run/gekko-git-token/auth.map ] || echo 'default "";' > /run/gekko-git-token/auth.map
-cat > /etc/systemd/system/gekko-git.service <<'UNIT'
-[Unit]
-Description=git proxy (nginx)
-Wants=gekko-git-tunnel.service
-[Service]
-User=gitproxy
-RuntimeDirectory=gekko-git
-LogsDirectory=gekko-git
-ExecStart=/usr/sbin/nginx -e stderr -c /etc/gekko-git/nginx.conf -g 'daemon off;'
-ExecReload=/bin/kill -HUP $MAINPID
-IPAddressDeny=any
-IPAddressAllow=localhost @VM_CIDR@
-NoNewPrivileges=yes
-Restart=on-failure
-RestartSec=5
-UNIT
-cat > /etc/systemd/system/gekko-git-tunnel.service <<'UNIT'
-[Unit]
-Description=Tunnel from the git proxy to GitHub through Squid
-[Service]
-User=gitproxy
-ExecStart=/usr/bin/socat TCP-LISTEN:9443,bind=127.0.0.1,fork,reuseaddr PROXY:127.0.0.1:github.com:443,proxyport=3128
-IPAddressDeny=any
-IPAddressAllow=localhost
-NoNewPrivileges=yes
-Restart=always
-RestartSec=5
-UNIT
 cat > /etc/systemd/system/gekko-git-token.service <<'UNIT'
 [Unit]
-Description=Renew the GitHub App token of the git proxy
+Description=Renew the GitHub App token that Squid adds to git
 [Service]
 Type=oneshot
 Environment=AWS_DEFAULT_REGION=@REGION@
@@ -85,7 +65,7 @@ cat > /etc/systemd/system/gekko-git-token.timer <<'UNIT'
 OnCalendar=*:0/30
 UNIT
 systemctl daemon-reload
-systemctl restart gekko-git-tunnel gekko-git gekko-git-token.timer
+systemctl restart gekko-git-token.timer
 # 失敗しても、VM の入口と出口は動かす。取り直しは systemd が続ける
 systemctl start --no-block gekko-git-token
 echo "gekko git ready"

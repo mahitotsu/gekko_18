@@ -1,6 +1,6 @@
 #!/bin/bash
 # VM の起動時に root で 1 回動く（user data から呼ぶ）。設計書の 4-2〜4-4、4-10〜4-12、5 章を VM の中に作る。
-# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET, GEKKO_PROXY（出口の Squid の host:port）, GEKKO_GIT（git proxy の host:port）
+# 入力（環境変数）: GEKKO_REGION, GEKKO_PARAMS（SSM パラメーターの接頭辞）, GEKKO_BUCKET, GEKKO_PROXY（AI と開発者が使う Squid の host:port）, GEKKO_ADMIN_PROXY（管理用の Squid の host:port）
 # 誰の環境かは、起動した Web function が付けた Owner タグを、インスタンスメタデータから読む。
 # ソフトは AMI に焼いてある（vm/bake.sh、Image Builder）。焼いていない AMI なら、先に bake.sh を動かす。
 # 段階ごとに GEKKO_TS の行で時刻を出す（起動の待ちの内訳を測るため）。
@@ -16,31 +16,59 @@ retry() { for i in $(seq 1 60); do "$@" && return 0; sleep 10; done; return 1; }
 param() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text; }
 json() { python3 -c "import json,sys; print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
-# ---- 外への道は、proxy の EC2 の Squid と git proxy だけ。S3 はエンドポイント、メタデータと自分自身へは直接つなぐ。
+# ---- 管理用の Squid を使えるのは、root とトークンプロキシだけにする。その先（ssm、monitoring、Cognito、Gateway）は、AWS の全アカウントに
+# 共用のホストで、AI が別の認証情報を持ち込むと、持ち出しの道になる。開発者のコンテナ（rootless）の通信も、開発者のユーザーで出る。
+# 規則を入れられなければ、set -e で起動処理が止まり、code-server は始まらない
+id tokenproxy >/dev/null 2>&1 || useradd -r -M -s /sbin/nologin tokenproxy   # 焼いていない AMI では、まだない
+for u in 0 "$(id -u tokenproxy)"; do
+  iptables -w -A OUTPUT -p tcp --dport "${GEKKO_ADMIN_PROXY#*:}" -m owner --uid-owner "$u" -j ACCEPT
+done
+iptables -w -A OUTPUT -p tcp --dport "${GEKKO_ADMIN_PROXY#*:}" -j REJECT --reject-with tcp-reset
+
+# ---- 外への道は、proxy の EC2 の Squid だけ。S3 はエンドポイント、メタデータと自分自身へは直接つなぐ。
 # この設定は道順を教えるだけで、守りではない。変えても、経路とセキュリティグループが止める
 S3=s3.$GEKKO_REGION.amazonaws.com
-NO_PROXY_HOSTS=${GEKKO_GIT%:*},localhost,127.0.0.1,169.254.169.254,$S3,.$S3,.s3.dualstack.$GEKKO_REGION.amazonaws.com
+NO_PROXY_HOSTS=localhost,127.0.0.1,169.254.169.254,$S3,.$S3,.s3.dualstack.$GEKKO_REGION.amazonaws.com
 install -d -m 755 /etc/gekko
-cat > /etc/gekko/proxy.env <<EOF
-HTTP_PROXY=http://$GEKKO_PROXY
-HTTPS_PROXY=http://$GEKKO_PROXY
+proxy_env() {
+  cat <<EOF
+HTTP_PROXY=http://$1
+HTTPS_PROXY=http://$1
 NO_PROXY=$NO_PROXY_HOSTS
-http_proxy=http://$GEKKO_PROXY
-https_proxy=http://$GEKKO_PROXY
+http_proxy=http://$1
+https_proxy=http://$1
 no_proxy=$NO_PROXY_HOSTS
 NODE_USE_ENV_PROXY=1
 EOF
-chmod 644 /etc/gekko/proxy.env
+}
+proxy_env "$GEKKO_ADMIN_PROXY" > /etc/gekko/admin-proxy.env   # 管理用のサービスと、この起動処理
+CA=/etc/gekko/egress-ca.pem
+BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+{
+  proxy_env "$GEKKO_PROXY"
+  # Squid が TLS を解くので、その CA を信頼させる。OS の一覧を見ないソフトの分
+  printf 'NODE_EXTRA_CA_CERTS=%s\nPIP_CERT=%s\nREQUESTS_CA_BUNDLE=%s\nSSL_CERT_FILE=%s\n' "$CA" "$BUNDLE" "$BUNDLE" "$BUNDLE"
+  # GitHub の認証情報は Squid が付ける。VM で聞かれても、入れるものはない
+  echo GIT_TERMINAL_PROMPT=0
+} > /etc/gekko/proxy.env
+chmod 644 /etc/gekko/proxy.env /etc/gekko/admin-proxy.env
 echo 'set -a; . /etc/gekko/proxy.env; set +a' > /etc/profile.d/gekko-proxy.sh
-set -a; . /etc/gekko/proxy.env; set +a
+set -a; . /etc/gekko/admin-proxy.env; set +a
 # proxy は VM と並んで起動する。10 分待っても応えなければ、使えない VM を残さずに終了する
 squid_up() { timeout 2 bash -c "exec 3<>/dev/tcp/${GEKKO_PROXY/://}" 2>/dev/null; }
 for i in $(seq 1 600); do squid_up && break; sleep 1; done
 squid_up || { echo "gekko: Squid ($GEKKO_PROXY) did not answer. Terminating." > /dev/console; systemctl poweroff; exit 1; }
 ts egress
+# Squid の CA。証明書だけで、秘密鍵は proxy の EC2 にある。Squid は証明書を置いてから応えるので、ここで読めば最新
+retry param "$GEKKO_PARAMS/egress-ca" > $CA.new
+openssl x509 -in $CA.new -noout
+install -m 644 $CA.new $CA && rm $CA.new
+install -m 644 $CA /etc/pki/ca-trust/source/anchors/gekko18-egress.pem
+update-ca-trust
+ts ca
 # 管理者が入るための SSM Agent
 install -d -m 755 /etc/systemd/system/amazon-ssm-agent.service.d
-printf '[Service]\nEnvironmentFile=/etc/gekko/proxy.env\n' > /etc/systemd/system/amazon-ssm-agent.service.d/gekko-proxy.conf
+printf '[Service]\nEnvironmentFile=/etc/gekko/admin-proxy.env\n' > /etc/systemd/system/amazon-ssm-agent.service.d/gekko-proxy.conf
 systemctl daemon-reload
 systemctl restart --no-block amazon-ssm-agent
 
@@ -126,7 +154,12 @@ install -o 2000 -g 2000 -m 644 /run/machine-settings.json /home/dev/.local/share
 # ---- 管理者の持ち物（C23）: Claude Code と Codex の接続先、Git フックの置き場所
 install -d -m 755 /etc/gekko/git-hooks /etc/claude-code /etc/codex
 install -m 644 $VM/claude/managed-mcp.json /etc/claude-code/
-install -m 644 $VM/codex/managed_config.toml $VM/codex/requirements.toml $VM/codex/models.json /etc/codex/
+install -m 644 $VM/codex/requirements.toml $VM/codex/models.json /etc/codex/
+# 通信のきまりとビルドの書き方を、両方の AI に同じ文で伝える
+install -m 644 $VM/ai-instructions.md /etc/claude-code/CLAUDE.md
+{ python3 -c 'import json, sys; print("developer_instructions =", json.dumps(open(sys.argv[1]).read(), ensure_ascii=False))' $VM/ai-instructions.md
+  cat $VM/codex/managed_config.toml; } > /etc/codex/managed_config.toml
+chmod 644 /etc/codex/managed_config.toml
 # 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
 OTEL_ATTRS="user.id=$GEKKO_USER,user.email=$GEKKO_USER@example.com,team.id=gekko18,department=poc,environment=poc"
 python3 - "$OTEL_ATTRS" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
@@ -138,10 +171,9 @@ print(json.dumps(s, indent=2))
 PY
 chmod 644 /etc/claude-code/managed-settings.json
 git config --system core.hooksPath /etc/gekko/git-hooks
-# GitHub の URL を、git proxy に読み替える。認証情報は git proxy が付けるので、VM には要らない。
-# この設定も道順を教えるだけで、守りではない。消しても、GitHub への直接の通信は Squid が断る
-for u in https://github.com/ git@github.com: ssh://git@github.com/; do
-  git config --system --add "url.http://$GEKKO_GIT/.insteadOf" "$u"
+# 外に出られるのは HTTPS だけなので、SSH の書き方の URL を読み替える。GitHub の認証情報は Squid が付けるので、VM には要らない
+for u in git@github.com: ssh://git@github.com/; do
+  git config --system --add url.https://github.com/.insteadOf "$u"
 done
 # コミットの作者の既定値。開発者は ~/.gitconfig で変えられる
 git config --system user.name "$GEKKO_USER"
@@ -194,8 +226,14 @@ ts cwagent
 # iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
 # setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
 # イメージの取得（デーモン）と、コンテナとビルドの中からの通信を、Squid に向ける
+# buildx が焼かれていない AMI のときだけ、ここで足す（bake.sh と同じもの）
+BUILDX=/usr/local/lib/docker/cli-plugins/docker-buildx
+if [ ! -x $BUILDX ]; then
+  retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/docker-buildx" /tmp/docker-buildx
+  install -D -m 755 /tmp/docker-buildx $BUILDX && rm /tmp/docker-buildx
+fi
 sudo -u "$GEKKO_USER" mkdir -p /home/dev/.config/docker /home/dev/.docker
-python3 - "$HTTPS_PROXY" "$NO_PROXY" <<'PY'
+python3 - "http://$GEKKO_PROXY" "$NO_PROXY" <<'PY'
 import json, sys
 proxy, no = sys.argv[1:]
 json.dump({"proxies": {"http-proxy": proxy, "https-proxy": proxy, "no-proxy": no}}, open("/home/dev/.config/docker/daemon.json", "w"))

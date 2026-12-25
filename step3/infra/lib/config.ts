@@ -23,7 +23,7 @@ export interface PocConfig {
    */
   readonly githubProvider: string;
   readonly githubTools: string[];
-  /** GitHub への書き込みを許すリポジトリ（owner/repo）。MCP のツールは Cedar が（C52）、push は git proxy が照らす。1 つの組織のものだけを並べる。 */
+  /** GitHub への書き込みを許すリポジトリ（owner/repo）。MCP のツールは Cedar が（C52）、push は Squid が照らす。1 つの組織のものだけを並べる。 */
   readonly githubRepos: string[];
   /** AWS MCP Server に SigV4 で署名するときのサービス名（文書で確かめていない。C39 で確かめる）。 */
   readonly awsMcpService: string;
@@ -49,8 +49,6 @@ export interface PocConfig {
   readonly vmZone: string;
   /** VM から見た、出口の Squid の名前。2 段の名前にして、利用者名とぶつからないようにする。 */
   readonly egressName: string;
-  /** VM から見た、git proxy の名前。 */
-  readonly gitName: string;
   /** すべての名前の接頭辞。 */
   readonly prefix: string;
   /** SSM パラメーターの接頭辞。 */
@@ -94,7 +92,6 @@ function read(app: App): PocConfig {
     proxyName: `gekko18-proxy.${get('hostedZone', 'mahitotsu.com')}`,
     vmZone: 'vm.gekko18.internal',
     egressName: 'egress.proxy.vm.gekko18.internal',
-    gitName: 'git.proxy.vm.gekko18.internal',
     prefix: 'gekko18',
     paramPrefix: '/gekko18',
   };

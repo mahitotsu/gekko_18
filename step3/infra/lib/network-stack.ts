@@ -27,7 +27,7 @@ export class NetworkStack extends Stack {
   readonly vpc: ec2.Vpc;
   readonly fileSystem: efs.FileSystem;
   readonly artifactBucket: s3.Bucket;
-  /** proxy の EC2 のセキュリティグループ。VM は、ここからの 80 だけを受け、ここの 3128（Squid）にだけ出る。 */
+  /** proxy の EC2 のセキュリティグループ。VM は、ここからの 80 だけを受け、ここの Squid にだけ出る。 */
   readonly proxySg: ec2.SecurityGroup;
 
   constructor(scope: Construct, id: string, props: NetworkStackProps) {
@@ -66,7 +66,7 @@ export class NetworkStack extends Stack {
     // --- DNS Firewall: 許可したドメインだけを引ける。DNS クエリに載せる持ち出しを塞ぐ。通信そのものは、経路と Squid が止める
     const lists = egressLists(cfg, this.region, this.account);
     const allow = new r53r.CfnFirewallDomainList(this, 'AllowDomains', {
-      name: `${cfg.prefix}-allow`, domains: [...lists.squid, ...lists.dnsOnly],
+      name: `${cfg.prefix}-allow`, domains: [...lists.read, ...lists.admin, ...lists.dnsOnly],
     });
     const all = new r53r.CfnFirewallDomainList(this, 'AllDomains', { name: `${cfg.prefix}-all`, domains: ['*'] });
     // 許可より先に拒否する
@@ -89,7 +89,7 @@ export class NetworkStack extends Stack {
     });
 
     // --- proxy の EC2（Front スタック）のセキュリティグループ。論理 ID と説明は段階 2 のまま（変えると置き換えになる）。VM のグループが参照するので、ここに置く。
-    // 受信は CloudFront からの 443 と、VM からの 3128（Squid）と 3129（git proxy）。VM の分の規則は Users スタックが足す。送信は VM への 80 と、443（Squid の先と AWS）
+    // 受信は CloudFront からの 443 と、VM からの 3128 と 3130（Squid）。VM の分の規則は Users スタックが足す。送信は VM への 80 と、443（Squid の先と AWS）
     this.proxySg = new ec2.SecurityGroup(this, 'RelaySg', { vpc: this.vpc, allowAllOutbound: false, description: 'Relay nginx in front of the VMs' });
     const cfPrefixList = ec2.PrefixList.fromLookup(this, 'CloudFrontOrigin', { prefixListName: 'com.amazonaws.global.cloudfront.origin-facing' });
     this.proxySg.addIngressRule(ec2.Peer.prefixList(cfPrefixList.prefixListId), ec2.Port.tcp(443), 'CloudFront origin-facing');
@@ -126,7 +126,7 @@ export class NetworkStack extends Stack {
     const values: Record<string, string> = {
       DOMAIN_RE: cfg.domain.replaceAll('.', '\\.'), VM_ZONE: cfg.vmZone, PARAM_PREFIX: cfg.paramPrefix, EGRESS_LOG: `${cfg.prefix}-egress`,
       REGION: this.region, VM_CIDR: this.vpc.selectSubnets({ subnetGroupName: 'vm' }).subnets[0]!.ipv4CidrBlock,
-      REPOS: cfg.githubRepos.join(' '), REPO_MAP: cfg.githubRepos.map((r) => `"${r}" 1;`).join('\n    '),
+      REPOS: cfg.githubRepos.join(' '), REPO_RE: cfg.githubRepos.map((r) => r.replaceAll('.', '\\.')).join('|'),
     };
     const proxyFile = (name: string) => s3deploy.Source.data(name,
       readFileSync(path.join(import.meta.dirname, '..', 'proxy', name), 'utf8').replace(/@([A-Z_]+)@/g, (_, key: string) => {
@@ -136,8 +136,9 @@ export class NetworkStack extends Stack {
     new s3deploy.BucketDeployment(this, 'ProxyFiles', {
       destinationBucket: this.artifactBucket,
       destinationKeyPrefix: 'proxy/',
-      sources: [...['nginx.conf', 'start.sh', 'squid.conf', 'cloudwatch-agent.json', 'git.conf', 'git-token.py'].map(proxyFile),
-        s3deploy.Source.data('allow.txt', squidDomains(lists.squid)),
+      sources: [...['nginx.conf', 'start.sh', 'squid.conf', 'cloudwatch-agent.json', 'git-token.py', 'git-auth.sh'].map(proxyFile),
+        s3deploy.Source.data('read.txt', squidDomains(lists.read)),
+        s3deploy.Source.data('admin.txt', squidDomains(lists.admin)),
         s3deploy.Source.data('blocked.txt', squidDomains(lists.blocked))],
       prune: true,
     });

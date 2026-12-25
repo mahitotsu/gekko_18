@@ -1,39 +1,214 @@
 {
   "kind": "grid",
   "title": "段階 3 の今の構成（入口、動的な登録、出口、git）",
-  "desc": "開発者は CloudFront を通して、Web サイトと自分の VM に入る。Web サイトは Web function が受け、VM と proxy の EC2 を起動する。proxy の EC2 では、nginx が VM の名前を引いて本人の VM に渡し、Squid が VM から外への通信を許可したホスト名に絞る。管理者は登録用の Lambda を呼び、開発者ごとの設定と VM の名前を作る。最後の VM が消えると、終了時の Lambda が proxy の EC2 を止める。VM の git は git proxy に頼み、git proxy が認証情報を付けて、Squid を通して GitHub に渡す。VM からインターネットへの直接の経路はない。",
+  "desc": "開発者は CloudFront を通して、Web サイトと自分の VM に入る。Web サイトは Web function が受け、VM と proxy の EC2 を起動する。proxy の EC2 では、nginx が VM の名前を引いて本人の VM に渡す。VM から外への通信は、同じ EC2 の Squid を通る。Squid の入口は 2 つある。AI と開発者の通信は TLS を解いて、パッケージの取得と、許可したリポジトリへの push だけを通す。git の認証情報もここで付ける。root とトークンプロキシの通信は TLS を解かず、Gateway、Cognito、SSM などのホスト名だけを通す。管理者は登録用の Lambda を呼び、開発者ごとの設定と VM の名前を作る。最後の VM が消えると、終了時の Lambda が proxy の EC2 を止める。VM からインターネットへの直接の経路はない。",
   "nodes": [
-    { "id": "admin", "row": 0, "col": 0, "lines": ["管理者", "端末"], "shape": "actor" },
-    { "id": "dev", "row": 0, "col": 1, "lines": ["開発者", "手元のブラウザ"], "shape": "actor" },
-    { "id": "users", "row": 1, "col": 0, "lines": ["登録用の Lambda", "開発者を足す、外す"], "cls": "k1" },
-    { "id": "cf", "row": 1, "col": 1, "lines": ["CloudFront", "Web サイトと VM の入口"] },
-    { "id": "web", "row": 1, "col": 2, "lines": ["Web function", "Web サイト、サインイン、起動"], "cls": "k1" },
-    { "id": "reg", "row": 2, "col": 0, "lines": ["開発者ごとの登録", "設定、ロール、VM の名前"], "shape": "store" },
-    { "id": "nginx", "row": 2, "col": 1, "lines": ["proxy の EC2: nginx", "入口（reverse proxy）"], "cls": "k2" },
-    { "id": "vm", "row": 3, "col": 1, "lines": ["開発者の VM", "使う間だけ"], "cls": "k2" },
-    { "id": "end", "row": 3, "col": 2, "lines": ["終了時の Lambda", "失効、proxy の停止"], "cls": "k1" },
-    { "id": "squid", "row": 3, "col": 0, "lines": ["proxy の EC2: Squid", "出口（forward proxy）"], "cls": "k2" },
-    { "id": "net", "row": 4, "col": 0, "lines": ["許可したホスト", "Gateway、パッケージ、GitHub"] },
-    { "id": "git", "row": 4, "col": 1, "lines": ["proxy の EC2: git proxy", "git に認証情報を付ける"], "cls": "k2" }
+    {
+      "id": "admin",
+      "row": 0,
+      "col": 0,
+      "lines": [
+        "管理者",
+        "端末"
+      ],
+      "shape": "actor"
+    },
+    {
+      "id": "dev",
+      "row": 0,
+      "col": 1,
+      "lines": [
+        "開発者",
+        "手元のブラウザ"
+      ],
+      "shape": "actor"
+    },
+    {
+      "id": "users",
+      "row": 1,
+      "col": 0,
+      "lines": [
+        "登録用の Lambda",
+        "開発者を足す、外す"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "cf",
+      "row": 1,
+      "col": 1,
+      "lines": [
+        "CloudFront",
+        "Web サイトと VM の入口"
+      ]
+    },
+    {
+      "id": "web",
+      "row": 1,
+      "col": 2,
+      "lines": [
+        "Web function",
+        "Web サイト、サインイン、起動"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "reg",
+      "row": 2,
+      "col": 0,
+      "lines": [
+        "開発者ごとの登録",
+        "設定、ロール、VM の名前"
+      ],
+      "shape": "store"
+    },
+    {
+      "id": "nginx",
+      "row": 2,
+      "col": 1,
+      "lines": [
+        "proxy の EC2: nginx",
+        "入口（reverse proxy）"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "vm",
+      "row": 3,
+      "col": 1,
+      "lines": [
+        "開発者の VM",
+        "使う間だけ"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "end",
+      "row": 3,
+      "col": 2,
+      "lines": [
+        "終了時の Lambda",
+        "失効、proxy の停止"
+      ],
+      "cls": "k1"
+    },
+    {
+      "id": "squid",
+      "row": 3,
+      "col": 0,
+      "lines": [
+        "Squid の 3128 番",
+        "TLS を解いて判定する"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "net",
+      "row": 4,
+      "col": 0,
+      "lines": [
+        "公開レジストリ、GitHub",
+        "取得と、許可した push"
+      ]
+    },
+    {
+      "id": "adm",
+      "row": 4,
+      "col": 1,
+      "lines": [
+        "Squid の 3130 番",
+        "ホスト名だけで判定する"
+      ],
+      "cls": "k2"
+    },
+    {
+      "id": "aws",
+      "row": 4,
+      "col": 2,
+      "lines": [
+        "Gateway、Cognito",
+        "SSM など AWS の 4 つ"
+      ]
+    }
   ],
   "edges": [
-    { "from": "admin", "to": "users", "label": "呼ぶ" },
-    { "from": "users", "to": "reg", "label": "作る、消す", "dashed": true },
-    { "from": "reg", "to": "nginx", "label": "名前を答える" },
-    { "from": "dev", "to": "cf", "label": "開く" },
-    { "from": "cf", "to": "web", "label": "Web サイト" },
-    { "from": "cf", "to": "nginx", "label": "VM の画面" },
-    { "from": "web", "to": "nginx", "label": "proxy と VM を起動", "dashed": true },
-    { "from": "nginx", "to": "vm", "label": "本人の VM に渡す" },
-    { "from": "vm", "to": "end", "label": "消えたと知らせる" },
-    { "from": "vm", "to": "squid", "label": "外へ頼む" },
-    { "from": "vm", "to": "git", "label": "clone、push" },
-    { "from": "git", "to": "squid", "label": "github.com だけ" },
-    { "from": "squid", "to": "net", "label": "許可した名前だけ" }
+    {
+      "from": "admin",
+      "to": "users",
+      "label": "呼ぶ"
+    },
+    {
+      "from": "users",
+      "to": "reg",
+      "label": "作る、消す",
+      "dashed": true
+    },
+    {
+      "from": "reg",
+      "to": "nginx",
+      "label": "名前を答える"
+    },
+    {
+      "from": "dev",
+      "to": "cf",
+      "label": "開く"
+    },
+    {
+      "from": "cf",
+      "to": "web",
+      "label": "Web サイト"
+    },
+    {
+      "from": "cf",
+      "to": "nginx",
+      "label": "VM の画面"
+    },
+    {
+      "from": "web",
+      "to": "nginx",
+      "label": "proxy と VM を起動",
+      "dashed": true
+    },
+    {
+      "from": "nginx",
+      "to": "vm",
+      "label": "本人の VM に渡す"
+    },
+    {
+      "from": "vm",
+      "to": "end",
+      "label": "消えたと知らせる"
+    },
+    {
+      "from": "vm",
+      "to": "squid",
+      "label": "AI と開発者"
+    },
+    {
+      "from": "squid",
+      "to": "net",
+      "label": "許可した操作だけ"
+    },
+    {
+      "from": "vm",
+      "to": "adm",
+      "label": "root とトークンプロキシ"
+    },
+    {
+      "from": "adm",
+      "to": "aws",
+      "label": "名前だけ"
+    }
   ],
   "legend": [
-    { "cls": "k1", "name": "EC2 や登録を変える権限を持つ" },
-    { "cls": "k2", "name": "使う間だけ動く EC2" }
+    {
+      "cls": "k1",
+      "name": "EC2 や登録を変える権限を持つ"
+    },
+    {
+      "cls": "k2",
+      "name": "使う間だけ動く EC2"
+    }
   ],
-  "note": "実線は通信と通知、破線は作る、起動するなどの操作。nginx、Squid、git proxy は、同じ 1 台の EC2 で動く。"
+  "note": "実線は通信と通知、破線は作る、起動するなどの操作。nginx と Squid は、同じ 1 台の EC2 で動く。"
 }

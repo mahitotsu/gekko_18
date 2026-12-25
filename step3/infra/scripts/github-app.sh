@@ -1,5 +1,5 @@
 #!/bin/bash
-# git proxy が使う GitHub App を登録する。管理者が、自分の端末で 1 回だけ実行する。鍵を替えるときも、同じように実行する。
+# Squid が git に付けるトークンの元になる GitHub App を登録する。管理者が、自分の端末で 1 回だけ実行する。鍵を替えるときも、同じように実行する。
 #
 #   scripts/github-app.sh <Client ID> <秘密鍵の .pem のパス>
 #

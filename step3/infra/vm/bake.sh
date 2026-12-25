@@ -37,6 +37,7 @@ install -d -o root -g root -m 755 /opt/code-server-ext   # 拡張機能は管理
 fetch claude-code.tar.gz && install -d /opt/claude-code && tar -xzf /tmp/claude-code.tar.gz -C /opt/claude-code
 fetch docker.tgz && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1
 fetch docker-rootless-extras.tgz && tar -xzf /tmp/docker-rootless-extras.tgz -C /usr/local/bin --strip-components=1
+fetch docker-buildx && install -D -m 755 /tmp/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx && rm /tmp/docker-buildx
 # Claude Code と Codex の拡張機能。管理者だけが書ける拡張機能の置き場に入れる（C24）。
 # Marketplace を無効にして入れる。有効だと、Codex の拡張機能が、版を固定していない音声の拡張機能も取ってくる
 for x in claude-code codex; do

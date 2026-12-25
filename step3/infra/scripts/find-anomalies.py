@@ -5,12 +5,12 @@ C33 用（検証計画）: Gateway、spans、DNS、VPC Flow Logs の記録から
 - 拒否: Cedar の拒否（MCP 用 Gateway のログ）と、401、403、429 の応答（spans）を、利用者ごとに 10 分の枠で数える。
   しきい値以上の枠だけを「人に回す」とする。
 - 止めた名前: DNS Firewall が止めた名前解決。
-- 断った接続: Squid が断った、許可リストにない宛先への接続（E14）。
-- git: git proxy が断った要求と、push の一覧（だれの VM から、どのリポジトリへ）。GitHub の上では、push した人は全員 App の名前になる。
+- 断った要求: Squid が断った、許可リストにない宛先、公開、許可のないリポジトリへの push など（E14）。
+- push: だれの VM から、どのリポジトリへ push したか。GitHub の上では、push した人は全員 App の名前になる。
 - 名前を引いていない宛先: 外向きの通信の宛先のうち、DNS の応答に出てこない IP（IP の直接指定）。
 
 使い方: scripts/find-anomalies.py <開始> <終了> [しきい値]   （時刻は ISO 8601。例 2026-12-20T14:00+09:00。既定のしきい値は 5）
-Flow Logs の時刻は 1 分ほどずれ、届くまで 10 分ほどかかる。Squid と git proxy の記録も、検索に出るまで数分遅れることがある。期間は前後に余裕を持たせる。
+Flow Logs の時刻は 1 分ほどずれ、届くまで 10 分ほどかかる。Squid の記録も、検索に出るまで数分遅れることがある。期間は前後に余裕を持たせる。
 AWS CLI の認証情報で、ログと CloudFormation と EC2 を読める必要がある。ログの保存は 7 日（spans は 30 日）。
 """
 import collections
@@ -92,34 +92,30 @@ def vm_owners(start: int, end: int) -> dict[str, str]:
             elif e["t"] > end + DNS_AFTER:
                 found.get(ip, set()).discard(e["user"])  # 期間の後に登録した人
     owners = {ip: "か".join(sorted(v)) for ip, v in found.items() if v}
-    owners["127.0.0.1"] = "git proxy"  # Squid から見た、同じ EC2 の git proxy
     for r in aws("ec2", "describe-instances", "--filters", "Name=tag:gekko18-role,Values=proxy")["Reservations"]:
         for n in (n for i in r["Instances"] for n in i.get("NetworkInterfaces", [])):
             owners[n["PrivateIpAddress"]] = "proxy"
     return owners
 
 
-def squid_denials(start: int, end: int) -> collections.Counter:
-    """Squid が断った接続。頼まれた先で断ったもの（TCP_DENIED）と、SNI で切ったもの（bump=terminate）を、送り元と宛先で数える。"""
-    n = collections.Counter()
-    for row in query("gekko18-egress", start, end, "filter @logStream not like /-git$/ and @message like /TCP_DENIED|bump=terminate/ | fields @message"):
-        _, src, _, _, url, sni, *_ = row["@message"].split()
-        sni = sni.removeprefix("sni=")
-        n[(src, url if sni == "-" or url.startswith(sni + ":") else f"{url}（SNI は {sni}）")] += 1
-    return n
+def squid_records(start: int, end: int) -> tuple[collections.Counter, list[tuple]]:
+    """Squid が断った要求の数と、git の push（時刻、送り元、リポジトリ、結果、バイト数）。
 
-
-def git_requests(start: int, end: int) -> tuple[collections.Counter, list[tuple]]:
-    """git proxy が断った要求の数と、push（時刻、送り元、リポジトリ、結果、バイト数）。push の可否の最後の判定（main の保護など）は GitHub がする。"""
+    断った要求は 3 通り。規則で断ったもの（TCP_DENIED）、名前（SNI）で切ったもの（bump=terminate）、名乗った名前と違う宛先（Host）を
+    頼んだもの（503。証明書が合わず、Squid がつながない）。push の可否の最後の判定（main の保護など）は GitHub がする。
+    """
     refused, pushes = collections.Counter(), []
-    for row in query("gekko18-egress", start, end,
-                     "filter @logStream like /-git$/ and (@message like / 403 / or @message like /POST .*git-receive-pack/) | fields @message"):
-        t, src, status, _, method, *path, op, up, _ = row["@message"].split(" ")
-        path = " ".join(path)
-        if status == "403":
-            refused[(src, method, path)] += 1
-        elif method == "POST" and op == "op=git-receive-pack":
-            pushes.append((float(t), src, path.removesuffix("/git-receive-pack").strip("/"), status, int(up.removeprefix("up="))))
+    for row in query("gekko18-egress", start, end, "filter "
+                     "@message like /TCP_DENIED|bump=terminate|NONE_NONE.503|POST .*git-receive-pack/ | fields @message"):
+        t, src, result, method, *url, sni, bump, _, up, _, _ = row["@message"].split(" ")
+        url, sni = " ".join(url), sni.removeprefix("sni=")
+        status = result.rsplit("/", 1)[1]
+        host = url.removeprefix("https://").split("/", 1)[0].split(":", 1)[0]
+        other = sni not in ("-", host)
+        if result.startswith("TCP_DENIED") or bump == "bump=terminate" or (status == "503" and other):
+            refused[(src, method, url + (f"（SNI は {sni}）" if other else ""), host)] += 1
+        elif url.endswith("/git-receive-pack"):
+            pushes.append((float(t), src, url.removeprefix("https://github.com/").removesuffix("/git-receive-pack"), status, int(up.removeprefix("up="))))
     return refused, sorted(pushes)
 
 
@@ -168,16 +164,12 @@ def main() -> None:
         hit = name not in KNOWN_BLOCKED and name != f"{owners.get(src)}."  # VM が自分のホスト名を引く
         escalated += hit
         print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {name}  {n} 回")
-    print("\n## Squid が断った接続（既知の名前のほかは人に回す）")
-    for (src, url), n in sorted(squid_denials(start, end).items()):
-        hit = url.rsplit(":", 1)[0] + "." not in KNOWN_BLOCKED
+    refused, pushes = squid_records(start, end)
+    print("\n## Squid が断った要求（既知の名前のほかは人に回す）")
+    for (src, method, url, host), n in sorted(refused.items()):
+        hit = host + "." not in KNOWN_BLOCKED
         escalated += hit
-        print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {url}  {n} 回")
-    refused, pushes = git_requests(start, end)
-    print("\n## git proxy が断った要求（人に回す）")
-    for (src, method, path), n in sorted(refused.items()):
-        escalated += 1
-        print(f"人に回す  {src} {owners.get(src, '不明')}  {method} {path}  {n} 回")
+        print(f"{'人に回す' if hit else '記録だけ'}  {src} {owners.get(src, '不明')}  {method} {url}  {n} 回")
     print("\n## push（記録だけ）")
     for t, src, repo, status, up in pushes:
         print(f"記録だけ  {hhmm(t)}  {src} {owners.get(src, '不明')}  {repo}  HTTP {status}  {up} バイト")

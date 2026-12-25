@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub App のトークンを取り、git proxy（proxy/git.conf）に渡す。
+"""GitHub App のトークンを取り、Squid（proxy/squid.conf）に渡す。
 
 proxy の EC2 では、root で 30 分ごとに動く（gekko-git-token.timer）。トークンは 1 時間で切れる。
   git-token.py renew <SSM の接頭辞> <owner/repo>...
@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 API = "https://api.github.com"
-AUTH_MAP = "/run/gekko-git-token/auth.map"
+SQUID_AUTH = "/run/gekko-squid-git/auth"  # Squid のヘルパー（git-auth.sh）が読む
 KEY_DIR = "/run"  # 鍵を一時的に置く場所。メモリーの上
 
 
@@ -60,13 +60,17 @@ def issue(client_id: str, key_file: str, repos: list[str]) -> dict:
                   {"repositories": [r.split("/")[1] for r in repos], "permissions": {"contents": "write"}})
 
 
-def write_auth(token: str, path: str = AUTH_MAP) -> None:
-    """nginx の map の中身を、入れ替えで書く。読めるのは root と gitproxy だけ（ディレクトリの権限と所有者を引き継ぐ）。"""
-    auth = "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+def write_auth(token: str) -> None:
+    auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    replace(SQUID_AUTH, auth + "\n")
+
+
+def replace(path: str, text: str) -> None:
+    """入れ替えで書く。読めるのは root と、ディレクトリのグループだけ。"""
     tmp = path + ".new"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
     with os.fdopen(fd, "w") as f:
-        f.write(f'default "";\n1 "{auth}";\n')
+        f.write(text)
     os.chown(tmp, -1, os.stat(os.path.dirname(path)).st_gid)
     os.replace(tmp, path)
 
@@ -92,7 +96,6 @@ def renew(prefix: str, repos: list[str]) -> None:
             f.write(key)
         token = issue(client_id.strip(), path, repos)
     write_auth(token["token"])
-    subprocess.run(["systemctl", "reload", "gekko-git"], check=True)
     print(f"トークンを取り直した。期限は {token['expires_at']}")
 
 

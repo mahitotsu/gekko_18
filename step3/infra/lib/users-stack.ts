@@ -62,7 +62,7 @@ export class UsersStack extends Stack {
       statements: [
         new iam.PolicyStatement({
           actions: ['ssm:GetParameter'],
-          resources: [param('/users/${aws:PrincipalTag/gekko-user}/*'), param('/common'), param('/gateway/*')],
+          resources: [param('/users/${aws:PrincipalTag/gekko-user}/*'), param('/common'), param('/gateway/*'), param('/egress-ca')],
         }),
         new iam.PolicyStatement({
           actions: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite'],
@@ -87,11 +87,11 @@ export class UsersStack extends Stack {
 
     // ---------------- VM の起動テンプレートと SG（全員に共通） ----------------
     // 受信は proxy の nginx からだけ。同じグループどうしも許さない（VM どうしの通信を禁じる。C21）。
-    // 送信は、Squid、git proxy、S3 のエンドポイント、EFS だけ。サブネットにも、外への経路はない
+    // 送信は、Squid、S3 のエンドポイント、EFS だけ。サブネットにも、外への経路はない
     const sg = new ec2.SecurityGroup(this, 'VmSg', { vpc: network.vpc, allowAllOutbound: false, description: 'Developer VMs' });
     sg.addIngressRule(network.proxySg, ec2.Port.tcp(80), 'nginx on the proxy');
     sg.addEgressRule(network.proxySg, ec2.Port.tcp(3128), 'Squid on the proxy');
-    sg.addEgressRule(network.proxySg, ec2.Port.tcp(3129), 'git proxy');
+    sg.addEgressRule(network.proxySg, ec2.Port.tcp(3130), 'Squid on the proxy, for root and the token proxy');
     const s3PrefixList = ec2.PrefixList.fromLookup(this, 'S3Prefixes', { prefixListName: `com.amazonaws.${this.region}.s3` });
     sg.addEgressRule(ec2.Peer.prefixList(s3PrefixList.prefixListId), ec2.Port.tcp(443), 'S3 gateway endpoint');
     sg.addEgressRule(ec2.Peer.ipv4(network.vpc.vpcCidrBlock), ec2.Port.tcp(2049), 'EFS');
@@ -100,9 +100,10 @@ export class UsersStack extends Stack {
       groupId: network.proxySg.securityGroupId, sourceSecurityGroupId: sg.securityGroupId,
       ipProtocol: 'tcp', fromPort: 3128, toPort: 3128, description: 'Squid for the developer VMs',
     });
-    new ec2.CfnSecurityGroupIngress(this, 'GitFromVms', {
+    // VM の中のどのユーザーが使えるかは、VM の iptables が決める（vm/bootstrap.sh）
+    new ec2.CfnSecurityGroupIngress(this, 'AdminSquidFromVms', {
       groupId: network.proxySg.securityGroupId, sourceSecurityGroupId: sg.securityGroupId,
-      ipProtocol: 'tcp', fromPort: 3129, toPort: 3129, description: 'git proxy for the developer VMs',
+      ipProtocol: 'tcp', fromPort: 3130, toPort: 3130, description: 'Squid for the system services of the developer VMs',
     });
 
     const userData = ec2.UserData.forLinux();
@@ -131,7 +132,7 @@ export class UsersStack extends Stack {
       'install -d -m 700 /opt/gekko',
       `for i in $(seq 1 60); do aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/ && break; sleep 10; done`,
       'test -f /opt/gekko/vm/bootstrap.sh',
-      `GEKKO_REGION=${this.region} GEKKO_PARAMS=${cfg.paramPrefix} GEKKO_BUCKET=${network.artifactBucket.bucketName} GEKKO_PROXY=${cfg.egressName}:3128 GEKKO_GIT=${cfg.gitName}:3129 ` +
+      `GEKKO_REGION=${this.region} GEKKO_PARAMS=${cfg.paramPrefix} GEKKO_BUCKET=${network.artifactBucket.bucketName} GEKKO_PROXY=${cfg.egressName}:3128 GEKKO_ADMIN_PROXY=${cfg.egressName}:3130 ` +
         'bash /opt/gekko/vm/bootstrap.sh > /var/log/gekko-bootstrap.log 2>&1',
     );
 
@@ -158,10 +159,9 @@ export class UsersStack extends Stack {
       zone, recordName: `*.${cfg.vmZone}`, ttl: Duration.seconds(10), target: route53.RecordTarget.fromIpAddresses('192.0.2.1'),
     });
 
-    // VM から見た Squid と git proxy。どちらも proxy の EC2 にある
+    // VM から見た Squid。proxy の EC2 にある
     const proxyIp = route53.RecordTarget.fromIpAddresses(ssm.StringParameter.valueForStringParameter(this, `${cfg.paramPrefix}/proxy-private-ip`));
     new route53.ARecord(this, 'Egress', { zone, recordName: cfg.egressName, ttl: Duration.seconds(60), target: proxyIp });
-    new route53.ARecord(this, 'Git', { zone, recordName: cfg.gitName, ttl: Duration.seconds(60), target: proxyIp });
 
     // ---------------- 登録用の Lambda ----------------
     const rolePath = `/${cfg.prefix}/vm/`;

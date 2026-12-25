@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 
 CODE_SERVER_VERSION=4.150.0
 DOCKER_VERSION=29.10.2
+BUILDX_VERSION=0.39.1   # docker build の --secret に要る
+BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 CWAGENT_VERSION=1.300075.0b2061   # OTLP の受信には 1.300070.0 以上が要る
 CWAGENT_KEY=937616F3450B7D806CBD9725D58167303B789C72   # AWS の文書にある公開鍵の指紋
 CLAUDE_CODE_VERSION=2.1.351   # CLI と VS Code の拡張機能で同じ版にそろえる
@@ -28,6 +30,10 @@ echo "Docker $DOCKER_VERSION（静的バイナリと rootless の追加分）"
 curl -fsSL -o "$OUT/docker.tgz" "https://download.docker.com/linux/static/stable/x86_64/docker-$DOCKER_VERSION.tgz"
 curl -fsSL -o "$OUT/docker-rootless-extras.tgz" \
   "https://download.docker.com/linux/static/stable/x86_64/docker-rootless-extras-$DOCKER_VERSION.tgz"
+
+echo "Docker buildx $BUILDX_VERSION（sha256 を確かめる）"
+curl -fsSL -o "$OUT/docker-buildx" "https://github.com/docker/buildx/releases/download/v$BUILDX_VERSION/buildx-v$BUILDX_VERSION.linux-amd64"
+echo "$BUILDX_SHA256  $OUT/docker-buildx" | sha256sum -c -
 
 echo "CloudWatch agent $CWAGENT_VERSION（署名を確かめる）"
 CWA=https://amazoncloudwatch-agent.s3.amazonaws.com

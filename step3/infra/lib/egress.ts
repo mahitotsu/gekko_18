@@ -6,26 +6,31 @@ import { PocConfig } from './config.js';
  */
 export interface EgressLists {
   /**
-   * VM が Squid を通って行ける先（443 番だけ）。自分の Gateway の 2 つは、proxy/start.sh が起動時に足す。
-   * GitHub は入れない。git は git proxy（proxy/git.conf）を通り、GitHub の API は Gateway の MCP を使う。
+   * AI と開発者が、Squid の 3128 番を通って行ける先。TLS を解き、GET と HEAD だけを通す。
+   * 足すときは、GET だけでも持ち出しに使えないか（誰でも自分の置き場所を作れて、受けた要求を見られる宛先でないか）を確かめる。
+   * GitHub はここに書かない。git の通信だけを通す規則が、proxy/squid.conf にある。GitHub の API は Gateway の MCP を使う。
    */
-  readonly squid: string[];
+  readonly read: string[];
+  /** VM の管理用のプログラムが、Squid の 3130 番を通って行ける先。TLS は解かない。自分の Gateway の 2 つは、proxy/start.sh が起動時に足す。 */
+  readonly admin: string[];
   /** 名前を挙げて止める先。許可リストを広げても、止まったままにする。 */
   readonly blocked: string[];
-  /** 名前だけを引ける先。VM からは、Squid を通っても行けない。 */
+  /** 名前だけを引ける先。VM からは、Squid を通っても行けない（GitHub の git を除く）。 */
   readonly dnsOnly: string[];
 }
 
 export function egressLists(cfg: PocConfig, region: string, account: string): EgressLists {
   const aws = (service: string) => `${service}.${region}.amazonaws.com`;
   return {
-    squid: [
-      // 起動処理の設定の読み取り、管理者の SSM の接続、利用の可視化（C48）。
+    read: [
+      'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
+      'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
+    ],
+    admin: [
+      // 起動処理の設定の読み取り、管理者の SSM の接続、利用の可視化（C48）。全アカウントに共用のホストなので、AI には使わせない。
       // *.amazonaws.com は使わない。他人の S3 バケットや Gateway にも届くため
       aws('ssm'), aws('ssmmessages'), aws('ec2messages'), aws('monitoring'),
       `${cfg.prefix}-${account}.auth.${region}.amazoncognito.com`, // サインインとトークンの取り直し
-      'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', // パッケージ
-      'docker.io', '*.docker.io', '*.docker.com', // rootless Docker のイメージ（4-10）
     ],
     // GitHub Copilot。Gateway を通らない AI は統制できない。GitHub の MCP サーバー（api.githubcopilot.com）は、
     // Gateway が AWS の側から呼ぶので、ここでは要らない
@@ -37,8 +42,8 @@ export function egressLists(cfg: PocConfig, region: string, account: string): Eg
       // S3 はエンドポイントを通る。行ける先は、エンドポイントのポリシーが絞る
       aws('s3'), `*.s3.${region}.amazonaws.com`, `al2023-repos-${region}-de612dc2.s3.dualstack.${region}.amazonaws.com`,
       `*.efs.${region}.amazonaws.com`,
-      aws('acm'), aws('logs'), // proxy の EC2 が使う（証明書の書き出しと、Squid と git proxy の記録）
-      'github.com', 'api.github.com', // git proxy と、そのトークンの取り直しが使う
+      aws('acm'), aws('logs'), // proxy の EC2 が使う（証明書の書き出しと、Squid の記録）
+      'github.com', 'api.github.com', // Squid が git の通信だけを通す。API は、proxy の EC2 がトークンの取り直しに使う
     ],
   };
 }

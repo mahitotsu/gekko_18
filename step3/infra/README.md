@@ -138,9 +138,9 @@ PoC では、費用と試行の手間を減らした。本番の前に、設計�
 
 - **C47（VM の外から呼ぶ）:** 利用者のクライアント `gekko18-vm-<利用者>` の戻り先に、`http://localhost:8765/callback` を一時的に足す。自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行する。終わったら、戻り先を外す。
 - **GitHub のツール:** 使うツールは `gekko:githubTools` で、書き込みを許すリポジトリは `gekko:githubRepos` に `owner/repo` で書く。大文字と小文字も区別する。
-- **git push:** VM に認証情報は要らない。git proxy が付ける。管理者が、先に [6-3](#6-3-git-proxy-の-github-app-は管理者が-1-度だけ作る) の GitHub App を登録しておく。
+- **git push:** VM に認証情報は要らない。Squid が付ける。管理者が、先に [6-3](#6-3-git-用の-github-app-は管理者が-1-度だけ作る) の GitHub App を登録しておく。
 - **利用の可視化（C48）:** CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。
-- **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid、git proxy、DNS Firewall が止めたものと、push の一覧を、開発者ごとに出す。
+- **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid と DNS Firewall が止めたものと、push の一覧を、開発者ごとに出す。`npm install` が自動で送る `npm audit` も、止めたものとして出る。
 
 ### 6-1. GitHub の OAuth アプリは 1 度だけ作り、検証の間ずっと使う
 OAuth アプリと credential provider は、スタックの外に置く。`cdk destroy` でも `cleanup.sh` でも消えないので、スタックを作り直しても同じものを使う。
@@ -165,15 +165,15 @@ OAuth アプリと credential provider は、スタックの外に置く。`cdk 
 - **secret を替えるとき:** GitHub で新しい secret を作り、provider を更新してから、古い secret を消す。
 
 ### 6-2. VM から出てよい宛先は `lib/egress.ts` に足す
-1. **止まった宛先を調べる:** 動いている VM の時間帯を渡して、`scripts/find-anomalies.py` を実行する。CloudWatch Logs の `gekko18-egress` で、`TCP_DENIED` か `bump=terminate` を探してもよい。
-2. **足すかを決める:** 足した宛先には、AI も持ち出せる。書き込みを受ける宛先かと、記録に何が残るかを先に考える。ワイルドカードは、持ち主が 1 つのドメインにだけ使う。
-3. **足してデプロイする:** `squid` のリストに書き、Gekko18Network をデプロイする。
+1. **止まった宛先を調べる:** 動いている VM の時間帯を渡して、`scripts/find-anomalies.py` を実行する。CloudWatch Logs の `gekko18-egress` で、`TCP_DENIED` か `bump=terminate` を探してもよい。行の末尾の `port=` が、使った入口である。
+2. **足すかを決める:** 足した宛先からは、AI も取得できる。誰でも自分の置き場所を作れて、受けた要求を見られる宛先なら、取得だけでも持ち出しに使える。ワイルドカードは、持ち主が 1 つのドメインにだけ使う。
+3. **足してデプロイする:** AI と開発者が取得する宛先は `read` に、root のプログラムだけが使う宛先は `admin` に書き、Gekko18Network をデプロイする。書き込みも許すときは、`proxy/squid.conf` に、メソッドとパスを絞った規則を足す。
 4. **反映する:** VM がすべて終了すると proxy も止まり、次の起動で読み直す。すぐ反映するときは、proxy の EC2 で `systemctl restart gekko-proxy` を実行する。全員の接続が一度切れる。
 
-VM の中では、`HTTPS_PROXY` などの環境変数が Squid を指す。環境変数を読まないソフトは、Squid の場所を自分の設定で教えるまで、外へ出られない。
+VM の中では、`HTTPS_PROXY` などの環境変数が Squid の 3128 番を指す。3130 番は root とトークンプロキシだけが使える。環境変数を読まないソフトは、Squid の場所を自分の設定で教えるまで、外へ出られない。
 
-### 6-3. git proxy の GitHub App は、管理者が 1 度だけ作る
-git proxy は、この App のトークンで、許可したリポジトリに push する。6-1 の OAuth アプリは MCP 用で、別のものである。
+### 6-3. git 用の GitHub App は、管理者が 1 度だけ作る
+Squid は、この App のトークンで、許可したリポジトリに push する。6-1 の OAuth アプリは MCP 用で、別のものである。
 
 組織 `gekko-18-org` の Settings → Developer settings → GitHub Apps → New GitHub App を開き、次の値を入れる。
 
@@ -199,13 +199,16 @@ git proxy は、この App のトークンで、許可したリポジトリに p
 
 ## 7. つまずきやすい点
 **git**
-- **push が `this repository is read-only from here` で断られる:** 許可したリポジトリではない。要るなら 6-3 の手順で足す。
-- **`GitHub refused` と出る:** 非公開のリポジトリか、名前の誤りか、App の登録がない。proxy の EC2 で `journalctl -u gekko-git-token` を見る。
-- **コンテナの中の git が証明書のエラーになる:** URL の読み替えが渡っていない。`docker run -v /etc/gitconfig:/etc/gitconfig:ro` で渡す。
+- **push が 403 で断られる:** 許可したリポジトリではない。要るなら 6-3 の手順で足す。
+- **clone で `terminal prompts disabled` と出る:** 非公開のリポジトリか、名前の誤りか、App の登録がない。proxy の EC2 で `journalctl -u gekko-git-token` を見る。
+- **コンテナの中の git が証明書のエラーになる:** `docker run -v /etc/gekko/egress-ca.pem:/run/egress-ca.pem:ro -e GIT_SSL_CAINFO=/run/egress-ca.pem` で証明書を渡す。
 - **`gh`、リリースの取得、Git LFS が使えない:** VM からは GitHub に直接つながらない。PR などの操作は、MCP を使う。
-- **git proxy の設定を変えた:** 配る前に、置き換えた後の設定を Amazon Linux 2023 のコンテナで `nginx -t` に通す。
 
 **出口**
+- **`self-signed certificate in certificate chain` と出る:** ソフトが Squid の CA を知らない。証明書は VM の `/etc/gekko/egress-ca.pem` にある。証明書の検証は切らない。
+- **`docker build` の中の npm や pip が証明書のエラーになる:** `docker build --secret id=ca,src=/etc/gekko/egress-ca.pem .` で渡す。Dockerfile の書き方は `vm/ai-instructions.md` にある。
+- **npm の publish や `docker push` が 403 になる:** 公開レジストリからは取得だけができる。`npm audit` も `POST` を使うので断られる。
+- **proxy の EC2 を作り直した:** CA が替わる。動いている VM は外へ出られなくなるので、終了して開き直す。
 - **`blocked-by-gekko18-egress` という証明書のエラーが出る:** 許可リストにない宛先である。要るなら 6-2 の手順で足す。
 - **接続が時間切れになる:** ソフトが Squid を通っていない。`HTTPS_PROXY` を読むか、ソフトの proxy の設定を確かめる。
 - **VM が 10 分ほどで消える:** Squid が応えなかった。VM のコンソールの出力に `Squid (…) did not answer` が残る。proxy の EC2 のコンソールの出力と、`journalctl -u gekko-proxy -u squid` を見る。

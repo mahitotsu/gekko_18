@@ -45,11 +45,12 @@ class GitToken(unittest.TestCase):
         with self.assertRaises(SystemExit):
             G.issue("Iv1", self.key, ["o/a", "p/b"])
 
-    def test_auth_map_is_not_world_readable(self):
-        path = f"{self.dir}/auth.map"
-        G.write_auth("tok", path)
+    def test_token_file_is_not_world_readable(self):
+        path = f"{self.dir}/auth"
+        with mock.patch.object(G, "SQUID_AUTH", path):
+            G.write_auth("tok")
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
-        value = pathlib.Path(path).read_text().split('1 "Basic ')[1].split('"')[0]
+        value = pathlib.Path(path).read_text()
         self.assertEqual(base64.b64decode(value), b"x-access-token:tok")
 
     def test_without_the_app_it_does_nothing(self):

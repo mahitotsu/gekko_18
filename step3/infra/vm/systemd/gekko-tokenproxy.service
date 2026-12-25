@@ -4,7 +4,8 @@ After=network-online.target
 [Service]
 User=tokenproxy
 Group=tokenproxy
-EnvironmentFile=/etc/gekko/proxy.env
+# Gateway と Cognito へは、管理用の Squid を通る。AI のユーザーは、この道を使えない
+EnvironmentFile=/etc/gekko/admin-proxy.env
 ExecStart=/usr/bin/python3 /usr/local/lib/gekko/tokenproxy.py
 Restart=always
 NoNewPrivileges=true
