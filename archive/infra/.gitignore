@@ -1,6 +1,0 @@
-node_modules/
-cdk.out/
-*.js
-!lambda/**/*.js
-.staging/
-cdk.context.json
