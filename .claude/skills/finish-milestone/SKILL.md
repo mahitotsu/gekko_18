@@ -8,7 +8,7 @@ description: gekko_18 の山や段階を締めくくる手順。山の測定や�
 1. **テスト。** 変えた所のテストと型検査を通す。VM を使ったなら、`step4/infra` で `node scripts/vm.ts state` を動かし、0 台を見る。
 2. **文書を実装と突き合わせる。** 今回変わったことを書き出し、次のそれぞれに古い記述が残っていないかを読む。
    - 今の段階の `docs/`（blueprint、poc-plan、poc-results）、図、`infra/README.md`
-   - `docs/concept.md`（要件ごとの「今」の列）、`docs/principles.md`、`docs/roadmap.md`
+   - `docs/experience.md`（「提供」の列）、`docs/concept.md`（要件ごとの「今」の列）、`docs/principles.md`、`docs/roadmap.md`
    - ルートの `README.md`（今の段階、段階の表）
    - `CLAUDE.md`（退けた案、つまずきやすい点）
 3. **残った課題に行き先を付ける。** 残したことは、ロードマップのどの段階で扱うか、扱わないかを決める。
