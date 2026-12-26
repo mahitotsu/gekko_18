@@ -224,7 +224,7 @@ OS のパッケージは、週 1 回の AMI の作り直しで新しくなる。
 
 拡張機能は、Claude Code と Codex の 2 つから増やさない（[設計書](../../step4/docs/blueprint.md) の 1 章）。
 
-### 6-5. 開発者に渡す skill は、`vm/skills/` に置く
+### 6-5. 開発者に渡す指示は `vm/ai-instructions.md` に、skill は `vm/skills/` に置く
 起動処理が、同じものを Claude Code（`/etc/claude-code/.claude/skills/`）と Codex（`/etc/codex/skills/`）の管理者の場所に写す。開発者は変えられない。
 
 | skill | すること |
@@ -232,6 +232,7 @@ OS のパッケージは、週 1 回の AMI の作り直しで新しくなる。
 | `setup-checks` | リポジトリに、AI への指示、期待する動きの例、CI の検査の初期値を入れる。見本は `templates/` にある |
 | `try-to-break` | 作った AI とは別の会話で、変更を動かして壊れ方を探す |
 
+- **指示か skill を変えたとき:** Gekko18Network をデプロイし、VM を起動し直す。VM の `/etc/claude-code/CLAUDE.md` と `/etc/codex/managed_config.toml` に届いたかを見る。AI が従うとは限らないので、小さな依頼を 1 つ通して確かめる。
 - **このリポジトリの `.claude/skills/` には置かない:** ここで作業する AI が、自分への指示として読む。見本の名前も、`CLAUDE.md` や `AGENTS.md` にしない。
 - **CI の見本を変えたとき:** Action の版は commit の SHA で固定する。配る前に `actionlint` を通し、合格する PR と失敗する PR の両方で、結果の表を見る。
 - **すでに展開したリポジトリ:** 見本を変えても変わらない。人が GitHub の画面で置き直す。

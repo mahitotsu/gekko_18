@@ -1,0 +1,31 @@
+{
+  "kind": "grid",
+  "title": "依頼から採用までの流れと、権限で止まる所",
+  "desc": "人が頼むと、作る AI が期待する動きの例を下書きする。人が例を認めると、AI が Issue を作り、例をテストにして PR を出す。CI と、作った AI とは別の AI が、Issue の例と照らして動かし、結果を人に見せる。人が PR を取り込むと main に入る。作る AI は、作った Issue の書き換え、CI の定義の変更、main への取り込みを、権限で止められている。",
+  "lanes": {"dir": "vertical", "items": [{"label": "人"}, {"label": "作る AI"}, {"label": "GitHub"}, {"label": "確かめる側"}]},
+  "nodes": [
+    {"id": "ok", "row": 0, "col": 0, "lines": ["頼み、例を認める", "下書きは AI が見せる"], "cls": "k1"},
+    {"id": "file", "row": 0, "col": 1, "lines": ["起票する", "依頼と例を書く"]},
+    {"id": "issue", "row": 0, "col": 2, "lines": ["Issue", "AI は書き換えられない"], "cls": "k2"},
+    {"id": "build", "row": 1, "col": 1, "lines": ["作る", "例をテストにする"]},
+    {"id": "pr", "row": 1, "col": 2, "lines": ["PR", "Issue の番号を書く"]},
+    {"id": "check", "row": 1, "col": 3, "lines": ["CI と別の AI", "CI の定義は変えられない"], "cls": "k2"},
+    {"id": "adopt", "row": 2, "col": 0, "lines": ["採用を決める", "結果を見る"], "cls": "k1"},
+    {"id": "main", "row": 2, "col": 2, "lines": ["main", "AI は取り込めない"], "cls": "k2"}
+  ],
+  "edges": [
+    {"from": "ok", "to": "file", "label": "認めた例"},
+    {"from": "file", "to": "issue", "label": "作る"},
+    {"from": "file", "to": "build", "label": "進む"},
+    {"from": "build", "to": "pr", "label": "出す"},
+    {"from": "pr", "to": "check", "label": "動かす"},
+    {"from": "issue", "to": "check", "label": "基準", "dashed": true},
+    {"from": "adopt", "to": "main", "label": "PR を取り込む"},
+    {"from": "check", "to": "adopt", "label": "結果"}
+  ],
+  "legend": [
+    {"cls": "k1", "name": "人が決める所"},
+    {"cls": "k2", "name": "AI の操作を権限で止める所"}
+  ],
+  "note": "途中でゴールが変わったら、人が例を認め直し、AI が新しい Issue を作る。"
+}
