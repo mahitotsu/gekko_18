@@ -73,6 +73,13 @@ def _token() -> str | None:
         return _tok["access"]
 
 
+def _safe_path(rd: str) -> str:
+    """サインインの後の戻り先。この VM の中のパスだけを通す。
+    ブラウザーは「/\\」や「/<タブ>/」も「//」と読み、別のサイトへ移る。改行は、応答にヘッダーを足せてしまう。"""
+    ok = rd.startswith("/") and not rd.startswith("//") and "\\" not in rd and rd.isascii() and rd.isprintable()
+    return rd if ok else "/"
+
+
 class AuthHandler(http.server.BaseHTTPRequestHandler):
     """サインインの受け口（9000）。nginx を経て、ブラウザからだけ来る想定。"""
 
@@ -105,7 +112,7 @@ class AuthHandler(http.server.BaseHTTPRequestHandler):
             verifier = secrets.token_urlsafe(64)  # 86 文字。RFC 7636 の 43〜128 文字に収まる
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
             rd = q.get("rd", "/")
-            _states[state] = (rd if rd.startswith("/") and not rd.startswith("//") else "/", time.time() + 600, verifier)
+            _states[state] = (_safe_path(rd), time.time() + 600, verifier)
             loc = f"{CONF['cognito_domain']}/oauth2/authorize?" + urllib.parse.urlencode({
                 "response_type": "code", "client_id": CONF["client_id"], "redirect_uri": redirect_uri,
                 "scope": CONF["scopes"], "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})

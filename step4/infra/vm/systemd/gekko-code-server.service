@@ -16,8 +16,10 @@ Environment=PATH=/opt/claude-code/bin:/home/dev/.local/share/mise/shims:/usr/loc
 Environment='EXTENSIONS_GALLERY={"serviceUrl":""}'
 # ワークスペースの信頼（Workspace Trust）は使わない。使うと、VM を替えるたびに AI の拡張機能が止まり、手で有効にすることになる。
 # いつも ~/work 全体を開くので、一度信頼すると全部のリポジトリが信頼済みになり、見分けには使えない。守りは VM と Squid で行う
+# VM のほかのポートへの中継（/proxy/<ポート>/）は使わないので切る。AI が作った Web アプリは、AI が VM の中で試す
 ExecStart=/opt/code-server/bin/code-server --bind-addr 127.0.0.1:8080 --auth none \
   --disable-file-downloads --disable-file-uploads --disable-telemetry --disable-update-check --disable-workspace-trust \
+  --disable-proxy \
   --extensions-dir /opt/code-server-ext /home/dev/work
 # code-server が止まったら VM を終了する（設計書 4-3）。端末の Claude Code も一緒に止まるので、VM を残す理由がない。
 # 再起動はしない。終了（terminate）のイベントで、リフレッシュトークンも失効する（設計書 5 章）。

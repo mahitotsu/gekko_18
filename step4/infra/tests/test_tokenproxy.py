@@ -1,4 +1,4 @@
-"""トークンプロキシの、Codex の要求と応答の書き換えの試験。python3 -m unittest discover -s tests"""
+"""トークンプロキシの試験（Codex の要求と応答の書き換え、proxy への接続、サインインの戻り先）。python3 -m unittest discover -s tests"""
 import importlib.util
 import json
 import os
@@ -87,6 +87,18 @@ class Connect(unittest.TestCase):
     def test_without_a_proxy_it_connects_directly(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(tp._connect("gw.example.com", 443).host, "gw.example.com")
+
+
+class SafePath(unittest.TestCase):
+    """サインインの後の戻り先。別のサイトへ飛ばす形と、ヘッダーを足す形を断る。"""
+
+    def test_paths_in_this_vm_are_kept(self):
+        for rd in ("/", "/?folder=/home/dev/work"):
+            self.assertEqual(tp._safe_path(rd), rd)
+
+    def test_other_sites_and_control_characters_go_to_the_top(self):
+        for rd in ("https://example.com/", "//example.com/", "/\\example.com/", "/\t/example.com/", "/x\r\nX-Injected: yes", ""):
+            self.assertEqual(tp._safe_path(rd), "/", repr(rd))
 
 
 if __name__ == "__main__":
