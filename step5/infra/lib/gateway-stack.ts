@@ -415,12 +415,34 @@ export class GatewayStack extends Stack {
           required: ['owner', 'repo', 'return_content'],
         },
       };
+      // 依頼と、人が認めた例を Issue に残し、作った後の基準にする。後から弱められないように、AI には新しく作ることだけを許す。
+      // コメントは誰でも書けるので、読むのは本文だけにする。どちらも、下の methods で Cedar の条件にもする（段階 5 の G11）
+      // method に enum は付けない。付けると Cedar で文字列と比べられない型になり、規則の作成が失敗する
+      const methods: Record<string, string> = { issue_read: 'get', issue_write: 'create' };
+      githubSchemas.issue_read = {
+        type: 'object',
+        properties: {
+          method: str('Always "get": the title and body of the issue. Other values are denied'),
+          ...repoArgs, issue_number: num('Issue number'),
+        },
+        required: ['method', 'owner', 'repo', 'issue_number'],
+      };
+      githubSchemas.issue_write = {
+        type: 'object',
+        properties: {
+          method: str('Always "create". Other values are denied: an issue cannot be changed from this environment'),
+          ...repoArgs, title: str('Issue title'), body: str('Issue body'),
+        },
+        required: ['method', 'owner', 'repo', 'title', 'body'],
+      };
       const ghProviderArn = `arn:aws:bedrock-agentcore:${this.region}:${this.account}:token-vault/default/oauth2credentialprovider/${cfg.githubProvider}`;
       targets.push(new agentcore.CfnGatewayTarget(this, 'github', {
         gatewayIdentifier: mcp.attrGatewayIdentifier,
         name: 'github',
         targetConfiguration: { mcp: { mcpServer: {
-          endpoint: 'https://api.githubcopilot.com/mcp/',
+          // 既定の接続先には CI のツール（get_job_logs）がない。複数の種類にまたがるので、全部入りの接続先を使う。
+          // AI に見えるのは下の定義に書いたツールだけで、Cedar も許可のないツールを断る（G3）
+          endpoint: 'https://api.githubcopilot.com/mcp/x/all',
           mcpToolSchema: { inlinePayload: JSON.stringify({ tools: cfg.githubTools.map((name) => ({
             name, description: `GitHub ${name}`, inputSchema: githubSchemas[name] ?? { type: 'object' } })) }) },
         } } },
@@ -448,7 +470,8 @@ export class GatewayStack extends Stack {
           return `(context.input.owner == "${owner}" && context.input.repo == "${repo}")`;
         });
         for (const t of writing) {
-          policies[`permit_github_${t}`] = `permit(principal is AgentCore::OAuthUser, action == ${actions('github', [t])}, resource == ${gw}) when { ${repos.join(' || ')} };`;
+          policies[`permit_github_${t}`] = `permit(principal is AgentCore::OAuthUser, action == ${actions('github', [t])}, resource == ${gw}) when { ${
+            methods[t] ? `context.input.method == "${methods[t]}" && (${repos.join(' || ')})` : repos.join(' || ')} };`;
         }
       }
       // ランディングページの「外部サービスとの連携」から案内する URL（起動の Lambda が読む）

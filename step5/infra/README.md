@@ -1,6 +1,6 @@
 # PoC 環境の IaC（infra）
 
-**この文書の読み手:** AWS CDK と AWS CLI を使える管理者で、東京リージョンの PoC 環境を更新し、開発者を足し、調べ、消す人。構成の理由は、入口、出口、git が [段階 3 の設計書](../../step3/docs/blueprint.md) に、ランタイムと AI のサンドボックスが [段階 4 の設計書](../../step4/docs/blueprint.md) にある。確かめるケースは、それぞれの検証計画にある。ここには手順と、PoC で設計書から外した点だけを書く。
+**この文書の読み手:** AWS CDK と AWS CLI を使える管理者で、東京リージョンの PoC 環境を更新し、開発者を足し、調べ、消す人。構成の理由は、入口、出口、git が [段階 3 の設計書](../../step3/docs/blueprint.md) に、ランタイムと AI のサンドボックスが [段階 4 の設計書](../../step4/docs/blueprint.md) に、開発の進め方と GitHub のツールが [段階 5 の設計書](../docs/blueprint.md) にある。確かめるケースは、それぞれの検証計画にある。ここには手順と、PoC で設計書から外した点だけを書く。
 
 ## 要旨
 - **作るもの:** 7 つのスタックで、全員に共通のものを作る。開発者ごとのものは、登録のコマンドが作る（1 章）。
@@ -155,7 +155,7 @@ PoC では、費用と試行の手間を減らした。本番の前に、設計�
 | E4（無操作の終了） | なし。`user.sh add <利用者> --idle-minutes 2` | なし |
 
 - **C47（VM の外から呼ぶ）:** 利用者のクライアント `gekko18-vm-<利用者>` の戻り先に、`http://localhost:8765/callback` を一時的に足す。自分の端末で `scripts/call-gateway-from-outside.py <利用者>` を実行する。終わったら、戻り先を外す。
-- **GitHub のツール:** 使うツールは `gekko:githubTools` で、書き込みを許すリポジトリは `gekko:githubRepos` に `owner/repo` で書く。大文字と小文字も区別する。
+- **GitHub のツール:** 使うツールは `gekko:githubTools` で、書き込みを許すリポジトリは `gekko:githubRepos` に `owner/repo` で書く。大文字と小文字も区別する。`issue_write` は作成だけ、`issue_read` は本文だけに絞ってある（`lib/gateway-stack.ts` の `methods`）。ほかの操作を持つツールを足すときも、`methods` で絞る。その引数の定義に `enum` を付けると、Cedar の規則を作れずにデプロイが失敗する。
 - **git push:** VM に認証情報は要らない。Squid が付ける。管理者が、先に [6-3](#6-3-git-用の-github-app-は管理者が-1-度だけ作る) の GitHub App を登録しておく。
 - **利用の可視化（C48）:** CloudWatch のコンソールの GenAI Observability → Coding Agent Insights で見る。
 - **記録から異常を拾う（C33、E14）:** `scripts/find-anomalies.py <開始> <終了>` を実行する。Squid と DNS Firewall が止めたものと、push の一覧を、開発者ごとに出す。`npm install` が自動で送る `npm audit` も、止めたものとして出る。

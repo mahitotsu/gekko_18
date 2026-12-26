@@ -28,35 +28,74 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -I - <<'PY'
-          import html, os, subprocess
-          def diff(*args):
-              out = subprocess.run(["git", "diff", "-z", "--no-renames", f"{os.environ['BASE']}...{os.environ['HEAD']}", *args],
-                                   check=True, capture_output=True, text=True).stdout
-              return [x for x in out.split("\0") if x]
-          def rows(paths):
-              flat = diff("--name-status", "--", *paths)
-              count = {}
-              for line in diff("--numstat", "--", *paths):
-                  add, rem, name = line.split("\t", 2)
-                  count[name] = (add, rem)
-              return [(s, n, *count.get(n, ("?", "?"))) for s, n in zip(flat[::2], flat[1::2])]
+          import ast, html, os, re, subprocess
+          BASE, HEAD = os.environ["BASE"], os.environ["HEAD"]
+          def git(*args):
+              return subprocess.run(["git", *args], capture_output=True, text=True)
+          MERGE_BASE = git("merge-base", BASE, HEAD).stdout.strip()
+          def files(paths):
+              p = git("diff", "-z", "--no-renames", "--name-status", MERGE_BASE, HEAD, "--", *paths)
+              p.check_returncode()
+              x = p.stdout.split("\0")
+              return list(zip(x[::2], x[1::2]))
+          def cell(text):
+              return html.escape(text).replace("|", "&#124;").replace("\n", " ")
+          def readable(name):
+              return cell(re.sub(r"^test_", "", name).replace("__", " → ").replace("_", " "))
+          def parse(rev, path):
+              """Python の例を、名前と中身に分ける。読むだけで、動かさない。残りは、例の外の部分。"""
+              src = git("show", f"{rev}:{path}")
+              if src.returncode:
+                  return {}, []
+              tests, rest = {}, []
+              def split(body, prefix):
+                  keep = []
+                  for n in body:
+                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test"):
+                          tests.setdefault((prefix, n.name), []).append(ast.dump(n))
+                      else:
+                          keep.append(n)
+                  return keep
+              for n in ast.parse(src.stdout).body:
+                  if isinstance(n, ast.ClassDef):
+                      n.body = split(n.body, n.name)
+                      plain = not n.decorator_list and all(isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant) for b in n.body)
+                      rest += [] if plain else [(n.name, ast.dump(n))]
+                  elif split([n], "") and not isinstance(n, (ast.Import, ast.ImportFrom)):
+                      rest.append(("", ast.dump(n)))
+              return tests, rest
           acc = os.environ["ACCEPTANCE"].split()
-          tests = os.environ["TESTS"].split() + [f":(exclude){p}" for p in acc]
-          label = {"A": "追加", "M": "**変更**", "D": "**削除**", "T": "**変更**"}
-          out = []
-          for title, paths in (("期待する動きの例", acc), ("ほかのテスト", tests)):
-              out += [f"### 変わった{title}", ""]
-              found = rows(paths)
-              if not found:
-                  out += ["なし", ""]
+          others = os.environ["TESTS"].split() + [f":(exclude){p}" for p in acc]
+          rows = {"削除": [], "変更": [], "追加": []}
+          for status, path in files(acc):
+              where = f"<code>{cell(path)}</code>"
+              try:
+                  if not path.endswith(".py"):
+                      raise ValueError
+                  (old, old_rest), (new, new_rest) = parse(MERGE_BASE, path), parse(HEAD, path)
+              except (SyntaxError, ValueError):   # 名前を読めないファイルは、ファイルの単位で出す
+                  rows[{"A": "追加", "D": "削除"}.get(status, "変更")].append(where)
                   continue
-              out += ["| 種類 | ファイル | 足した行 | 消した行 |", "|---|---|---|---|"]
-              for status, name, add, rem in found:
-                  name = html.escape(name).replace("|", "&#124;").replace("\n", " ")
-                  out.append(f"| {label.get(status, status)} | <code>{name}</code> | {add} | {rem} |")
-              out.append("")
-              if any(rem not in ("0", "?") or status != "A" for status, _, _, rem in found):
-                  out += [f"> すでにある{title}が変わっています。確かめる内容が弱くなっていないかを、AI に説明させてください。", ""]
+              rows["削除"] += [readable(k[1]) for k in old if k not in new]
+              rows["変更"] += [readable(k[1]) for k in old if k in new and old[k] != new[k]]
+              rows["追加"] += [readable(k[1]) for k in new if k not in old]
+              # 新しく足したクラスの中の補助は、もとからある例に関わらないので数えない
+              known = {name for name, _ in old} | {name for name, _ in old_rest}
+              new_rest = [r for r in new_rest if r[0] == "" or r[0] in known]
+              if old_rest != new_rest and status != "A":
+                  rows["変更"].append(f"例の外の部分（準備など） {where}")
+          out = ["### 変わった期待する動きの例", ""]
+          if rows["削除"] or rows["変更"]:
+              out += ["> ⚠️ **もとからある例が、変わったか消えています。** 認めた覚えがなければ、取り込まずに AI に理由を聞いてください。", ""]
+          if any(rows.values()):
+              mark = {"削除": "❌ 削除", "変更": "⚠️ 変更", "追加": "追加"}
+              out += ["| 種類 | 操作 → 結果 |", "|---|---|"] + [f"| {mark[k]} | {r} |" for k in rows for r in rows[k]]
+          else:
+              out.append("なし")
+          out += ["", "### 変わったほかのテスト", ""]
+          found = files(others)
+          label = {"A": "追加", "D": "❌ 削除"}
+          out += [f"- {label.get(s, '変更')}: <code>{cell(p)}</code>" for s, p in found] or ["なし"]
           text = "\n".join(out)
           print(text)
           open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(text + "\n")

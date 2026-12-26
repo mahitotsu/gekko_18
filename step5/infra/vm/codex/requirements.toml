@@ -45,6 +45,8 @@ skill_mcp_dependency_install = false
 daemon_auto_start = false
 daemon_updates = false
 in_app_updates = false
+# skill の一覧に説明を付ける。Codex 0.176 から既定で省かれ、gpt-oss-120b は名前だけから中身を想像して、誤った説明をした（段階 5 の G9）
+omit_skill_descriptions = false
 
 # MCP サーバーは、MCP 用 Gateway だけ
 [mcp_servers.gekko]

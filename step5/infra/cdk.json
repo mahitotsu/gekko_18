@@ -9,7 +9,7 @@
     "gekko:codexConnector": "bedrock-mantle",
     "gekko:blockedSub": "",
     "gekko:githubProvider": "gekko18-github",
-    "gekko:githubTools": "get_me,create_pull_request,update_pull_request,pull_request_read,get_job_logs",
+    "gekko:githubTools": "get_me,create_pull_request,update_pull_request,pull_request_read,get_job_logs,issue_read,issue_write",
     "gekko:githubRepos": "gekko-18-org/sample-app",
     "gekko:awsMcpService": "aws-mcp",
     "gekko:awsMcpRegion": "ap-northeast-1",

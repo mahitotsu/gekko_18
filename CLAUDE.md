@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-AI を安全に使わせる隔離開発環境を、AWS 上で段階的に作って確かめるリポジトリ。向かう先は [docs/roadmap.md](docs/roadmap.md)、今の仕組みは [step4/docs/blueprint.md](step4/docs/blueprint.md) にある。
+AI を安全に使わせる隔離開発環境を、AWS 上で段階的に作って確かめるリポジトリ。向かう先は [docs/roadmap.md](docs/roadmap.md)、今の仕組みは、環境が [step4/docs/blueprint.md](step4/docs/blueprint.md) に、開発の進め方が [step5/docs/blueprint.md](step5/docs/blueprint.md) にある。
 
 ## 約束
 - `main` だけを使う。ブランチは作らない。push は利用者が行うので、提案もしない。
