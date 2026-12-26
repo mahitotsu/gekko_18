@@ -86,6 +86,23 @@ tail -1 /var/log/gekko-bootstrap.log           # gekko bootstrap done（root で
 3. 同じブラウザで dev-b の URL を開くと、「この VM の所有者ではありません。」か、Web サイトに移る画面が出る。前者は dev-b の VM が動いているときである。
 4. 「終了する」を押すと、VM が消える。ほかに VM がなければ、proxy の EC2 も止まる。
 
+### 4-1. 測定と守りの確認は、スクリプトで行う
+手元で `AWS_REGION=ap-northeast-1` を付けて動かす。詳しい使い方と合格の条件は、各ファイルの先頭にある。
+
+| スクリプト | すること | VM |
+|---|---|---|
+| `scripts/vm.ts` | VM を起動し、中でスクリプトを動かし、終了して、0 台を確かめる | 起動、終了する |
+| `scripts/checks/credentials/check.sh` | AI のサンドボックスとコンテナから、トークンが読めないかを調べる | 動いている VM を使う |
+| `scripts/checks/editor/run.sh` | 細工した文書をエディターで開き、外へ要求が出ないかを調べる | 使わない |
+
+```sh
+node scripts/vm.ts open dev-a                    # エディターに届くまで待つ
+C=scripts/checks/credentials
+node scripts/vm.ts run dev-a $C/check.sh $C/probe.py $C/memory.py $C/claude-stub.py
+node scripts/vm.ts stop dev-a                    # 使っている人がいないかを、先に確かめる
+node scripts/vm.ts state                         # 動いている EC2 は 0 台
+```
+
 終了と起動の重なりは `scripts/measure-race.ts`、登録からの時間は `scripts/measure-register.ts` で測る。**どちらも本物の VM を起動する。** `measure-race.ts` は dev-a と dev-b の VM を終了するので、2 人が使っていないときに動かす。使い方は、ファイルの先頭にある。
 
 ## 5. 費用は使う間だけかかり、消すのは段階を終えるときだけにする
