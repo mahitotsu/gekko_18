@@ -129,6 +129,9 @@ export class UsersStack extends Stack {
     });
     userData.addCommands(
       'set -euxo pipefail',
+      // 起動処理が途中で止まると、エディターは始まらず、無操作で終了する仕組みも効かない。30 分後に code-server が動いていなければ、VM を終了する。
+      // 調べるために残すときは、root で /etc/gekko/keep-vm を作る（vm/systemd/gekko-code-server.service と同じ）
+      "systemd-run --unit=gekko-boot-limit --on-active=30min /bin/sh -c 'systemctl is-active --quiet gekko-code-server || [ -e /etc/gekko/keep-vm ] || systemctl poweroff'",
       'install -d -m 700 /opt/gekko',
       `for i in $(seq 1 60); do aws s3 cp --recursive --region ${this.region} s3://${network.artifactBucket.bucketName}/vm/ /opt/gekko/vm/ && break; sleep 10; done`,
       'test -f /opt/gekko/vm/bootstrap.sh',

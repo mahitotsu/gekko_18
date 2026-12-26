@@ -1,0 +1,26 @@
+{
+  "kind": "grid",
+  "title": "VM が消えても残るものと、AI が書ける範囲",
+  "desc": "VM は使い終わると消え、本人の EFS だけが残る。EFS の中は work/ と home/ の 2 つに分かれる。VM の ~/work は EFS の work/ そのものである。~/.bashrc や ~/.claude の設定と会話は、EFS の home/ を指すリンクである。AI がサンドボックスの中で動かすコマンドは、~/work には書けるが、設定と会話には書けない。Claude Code と Codex の本体は、会話を書く。ランタイム、キャッシュ、Docker のデータは VM のディスクにあり、VM と一緒に消える。",
+  "lanes": {"dir": "vertical", "items": [{"label": "VM で動くもの"}, {"label": "VM のフォルダー"}, {"label": "本人の EFS（残る）"}]},
+  "nodes": [
+    {"id": "sb", "row": 0, "col": 0, "lines": ["AI のコマンド", "サンドボックスの中"], "cls": "k2"},
+    {"id": "work", "row": 0, "col": 1, "lines": ["~/work", "リポジトリ"]},
+    {"id": "ew", "row": 0, "col": 2, "lines": ["work/", "作業領域"], "cls": "k1"},
+    {"id": "ai", "row": 1, "col": 0, "lines": ["開発者と AI の本体", "エディター、端末、会話"]},
+    {"id": "home", "row": 1, "col": 1, "lines": ["設定と会話のリンク", "~/.bashrc、~/.claude など"]},
+    {"id": "eh", "row": 1, "col": 2, "lines": ["home/", "設定と AI の会話"], "cls": "k1"},
+    {"id": "disk", "row": 2, "col": 1, "lines": ["VM のディスク（消える）", "ランタイム、キャッシュ、Docker"]}
+  ],
+  "edges": [
+    {"from": "sb", "to": "work", "label": "書ける"},
+    {"from": "work", "to": "ew", "label": "同じもの"},
+    {"from": "ai", "to": "home", "label": "書ける"},
+    {"from": "home", "to": "eh", "label": "指す"}
+  ],
+  "legend": [
+    {"cls": "k1", "name": "次の VM に残る"},
+    {"cls": "k2", "name": "設定と会話には書けない"}
+  ],
+  "note": "AI の本体が設定のファイルを直すときは、作業領域の外なので、人に承認を求める。"
+}

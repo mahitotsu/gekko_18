@@ -126,11 +126,19 @@ if [ ! -f /swapfile ]; then
 fi
 swapon -a
 
-# ---- 作業領域: 自分の EFS アクセスポイントだけ（4-4、C20）
-install -d -o 2000 -g 2000 -m 750 /home/dev/work
-grep -q ' /home/dev/work ' /etc/fstab || \
-  echo "$(c efs_id):/ /home/dev/work efs _netdev,tls,iam,accesspoint=$(c efs_ap_id) 0 0" >> /etc/fstab
-retry mount /home/dev/work
+# ---- 本人の EFS: 自分のアクセスポイントだけ（4-4、C20）。work/ が作業領域で、home/ に個人の設定と AI の会話を残す。
+# home/ を ~/work の外に置くのは、AI がサンドボックスの中から書けないようにするため。
+# 中身は開発者と AI が書いたものなので、root では触らない。リンクをたどって、VM のファイルを書き換えられるのを防ぐ
+as_dev() { sudo -u "$GEKKO_USER" env HOME=/home/dev "$@"; }
+install -d -o 2000 -g 2000 -m 750 /home/dev/.efs /home/dev/work
+grep -q ' /home/dev/.efs ' /etc/fstab || cat >> /etc/fstab <<EOF
+$(c efs_id):/ /home/dev/.efs efs _netdev,tls,iam,accesspoint=$(c efs_ap_id) 0 0
+/home/dev/.efs/work /home/dev/work none bind,_netdev,x-systemd.requires-mounts-for=/home/dev/.efs 0 0
+EOF
+retry mount /home/dev/.efs
+as_dev bash -s < $VM/persist-home.sh
+[ ! -L /home/dev/.efs/work ]
+mount /home/dev/work
 ts efs
 
 # ---- 開発者の code-server の設定
@@ -166,7 +174,7 @@ install -m 644 $VM/ai-instructions.md /etc/claude-code/CLAUDE.md
   cat $VM/codex/managed_config.toml; } > /etc/codex/managed_config.toml
 chmod 644 /etc/codex/managed_config.toml
 # 両方の AI のサンドボックスに書き込みを許す場所（codex/requirements.toml と claude/managed-settings.json）。先に作っておく
-sudo -u "$GEKKO_USER" mkdir -p /home/dev/.local/share/mise /home/dev/.local/state/mise /home/dev/.cache /home/dev/.npm
+as_dev mkdir -p /home/dev/.local/share/mise /home/dev/.local/state/mise /home/dev/.cache /home/dev/.npm
 # 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
 OTEL_ATTRS="user.id=$GEKKO_USER,user.email=$GEKKO_USER@example.com,team.id=gekko18,department=poc,environment=poc"
 python3 - "$OTEL_ATTRS" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
@@ -239,24 +247,25 @@ ts cwagent
 # iptables を有効にする。無効（--skip-iptables）だと、既定のブリッジに NAT ができず、コンテナが外へ出られない。
 # setuptool は nf_tables が読み込まれているかを確かめ、なければ設定を止める
 # イメージの取得（デーモン）と、コンテナとビルドの中からの通信を、Squid に向ける
-sudo -u "$GEKKO_USER" mkdir -p /home/dev/.config/docker /home/dev/.docker
-python3 - "http://$GEKKO_PROXY" "$NO_PROXY" <<'PY'
+# ここでは開発者と AI がもう動いている。root で書くと、先に置かれたリンクをたどるので、開発者の権限で書く
+as_dev mkdir -p /home/dev/.config/docker /home/dev/.docker
+as_dev python3 - "http://$GEKKO_PROXY" "$NO_PROXY" <<'PY'
 import json, sys
 proxy, no = sys.argv[1:]
 json.dump({"proxies": {"http-proxy": proxy, "https-proxy": proxy, "no-proxy": no}}, open("/home/dev/.config/docker/daemon.json", "w"))
 json.dump({"proxies": {"default": {"httpProxy": proxy, "httpsProxy": proxy, "noProxy": no}}}, open("/home/dev/.docker/config.json", "w"))
 PY
-chown 2000:2000 /home/dev/.config/docker/daemon.json /home/dev/.docker/config.json
 modprobe nf_tables; modprobe ip_tables; modprobe iptable_nat
 loginctl enable-linger "$GEKKO_USER"
 retry test -d /run/user/2000
-sudo -iu "$GEKKO_USER" env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
+# ログインシェルを通さない。残っている .bashrc が壊れていても、止まらないようにする
+as_dev PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/2000/bus /usr/local/bin/dockerd-rootless-setuptool.sh install \
   || echo "WARN: rootless Docker の設定に失敗した（C25、C32 で確かめる）"
 ts docker
 if aws s3 ls "s3://$GEKKO_BUCKET/artifacts/test-image.tar" >/dev/null 2>&1; then
-  retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/test-image.tar" /tmp/test-image.tar && install -o 2000 -g 2000 -m 644 /tmp/test-image.tar /home/dev/test-image.tar
+  retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/test-image.tar" /opt/gekko/test-image.tar && as_dev sh -c 'cat > /home/dev/test-image.tar' < /opt/gekko/test-image.tar
 fi
 
-rm -f /tmp/test-image.tar
+rm -f /opt/gekko/test-image.tar
 ts done
 echo "gekko bootstrap done"

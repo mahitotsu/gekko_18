@@ -1,7 +1,7 @@
 {
   "kind": "grid",
   "title": "「開く」から、エディターを使えるまでの起動の流れ",
-  "desc": "Web サイトの要求で、proxy の EC2 と VM が並んで起動する。proxy は CA の証明書を SSM に置いてから、Squid、nginx の順に始める。VM は、管理用の入口を限り、Squid が応えるまで待つ。10 分応えなければ、VM は自分で終了する。応えたら、証明書と設定を読んで SSM Agent を始め、ユーザー名をそろえ、作業領域をつなぎ、AI の設定を置く。次に、nginx、code-server、トークンプロキシを同時に始める。この途中で失敗すると、起動処理が止まり、VM は残る。nginx を通して code-server が応えたら、エディターに移る。その裏で、ランタイムを入れ、並んで CloudWatch agent、Docker デーモンの順に始める。コンテナは動かさない。",
+  "desc": "Web サイトの要求で、proxy の EC2 と VM が並んで起動する。proxy は CA の証明書を SSM に置いてから、Squid、nginx の順に始める。VM は、管理用の入口を限り、Squid が応えるまで待つ。10 分応えなければ、VM は自分で終了する。応えたら、証明書と設定を読んで SSM Agent を始め、ユーザー名をそろえ、作業領域と個人の設定をつなぎ、AI の設定を置く。次に、nginx、code-server、トークンプロキシを同時に始める。この途中で失敗すると、起動処理が止まり、VM は起動処理の始まりから 30 分後に終了する。nginx を通して code-server が応えたら、エディターに移る。その裏で、ランタイムを入れ、並んで CloudWatch agent、Docker デーモンの順に始める。コンテナは動かさない。",
   "lanes": {"dir": "vertical", "items": [{"label": "VM の外"}, {"label": "VM の起動処理", "span": 3}]},
   "nodes": [
     {"id": "open", "row": 0, "col": 0, "lines": ["「開く」を押す", "Web サイト"], "shape": "terminator"},
@@ -14,8 +14,8 @@
     {"id": "f1", "row": 3, "col": 3, "lines": ["VM を終了する"], "shape": "terminator", "cls": "k2"},
     {"id": "v3", "row": 4, "col": 2, "lines": ["3. 証明書と設定を読む", "SSM Agent も始める"], "cls": "k1"},
     {"id": "v4", "row": 5, "col": 2, "lines": ["4. ユーザー名をそろえる", "利用者名に"], "cls": "k1"},
-    {"id": "f2", "row": 5, "col": 3, "lines": ["起動処理が止まる", "VM は残る"], "shape": "terminator", "cls": "k2"},
-    {"id": "v5", "row": 6, "col": 2, "lines": ["5. 作業領域をつなぐ", "EFS"], "cls": "k1"},
+    {"id": "f2", "row": 5, "col": 3, "lines": ["起動処理が止まる", "30 分後に VM を終了"], "shape": "terminator", "cls": "k2"},
+    {"id": "v5", "row": 6, "col": 2, "lines": ["5. EFS をつなぐ", "作業領域と個人の設定"], "cls": "k1"},
     {"id": "v6", "row": 7, "col": 2, "lines": ["6. AI の設定を置く", "指示と制限"], "cls": "k1"},
     {"id": "b7", "row": 8, "col": 1, "colSpan": 3, "shape": "bar"},
     {"id": "s1", "row": 9, "col": 1, "lines": ["7. nginx", "VM の中の入口"], "cls": "k1"},
