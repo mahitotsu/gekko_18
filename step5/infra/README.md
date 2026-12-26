@@ -229,13 +229,13 @@ OS のパッケージは、週 1 回の AMI の作り直しで新しくなる。
 
 | skill | すること |
 |---|---|
-| `setup-checks` | リポジトリに、AI への指示、期待する動きの例、CI の検査の初期値を入れる。見本は `templates/` にある |
+| `setup-checks` | リポジトリに、AI への指示、期待する動きの例、CI の検査の初期値を入れる。例のファイルは `templates/` にある |
 | `try-to-break` | 作った AI とは別の会話で、変更を動かして壊れ方を探す |
 
 - **指示か skill を変えたとき:** Gekko18Network をデプロイし、VM を起動し直す。VM の `/etc/claude-code/CLAUDE.md` と `/etc/codex/managed_config.toml` に届いたかを見る。AI が従うとは限らないので、小さな依頼を 1 つ通して確かめる。
-- **このリポジトリの `.claude/skills/` には置かない:** ここで作業する AI が、自分への指示として読む。見本の名前も、`CLAUDE.md` や `AGENTS.md` にしない。
-- **CI の見本を変えたとき:** Action の版は commit の SHA で固定する。配る前に `actionlint` を通し、合格する PR と失敗する PR の両方で、結果の表を見る。
-- **すでに展開したリポジトリ:** 見本を変えても変わらない。人が GitHub の画面で置き直す。
+- **このリポジトリの `.claude/skills/` には置かない:** ここで作業する AI が、自分への指示として読む。例のファイルの名前も、`CLAUDE.md` や `AGENTS.md` にしない。
+- **CI の定義の例を変えたとき:** Action の版は commit の SHA で固定する。配る前に `actionlint` を通し、合格する PR と失敗する PR の両方で、結果の表を見る。
+- **すでに展開したリポジトリ:** 例のファイルを変えても変わらない。人が GitHub の画面で置き直す。
 
 ## 7. つまずきやすい点
 **git**

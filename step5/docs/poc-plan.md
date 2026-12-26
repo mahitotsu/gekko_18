@@ -7,7 +7,7 @@
 ## 要旨
 - **問い:** 人がコードを読まなくても、間違ったものを採用せずに、AI に任せた開発が 1 周回るか。
 - **仕組み:** 人が「こう動いてほしい」を決める。作った AI 以外が動かして確かめる。人は結果を見て、採用を決める。
-- **渡すもの:** AI への指示、skill、CI の見本という初期値だけである。何をどこまで確かめるかは、プロジェクトが決める。
+- **渡すもの:** AI への指示、skill、CI の定義の例という初期値だけである。何をどこまで確かめるかは、プロジェクトが決める。
 - **守り:** AI が CI の定義を変えられないことは、指示ではなく権限で守る。今の設定で守れている。
 - **方法:** 1 周目は段階 4 の環境のまま回した。初期値を入れて 2 周目を回し、わざと入れた欠陥を見つけられるかも測る。
 
@@ -27,7 +27,7 @@ CI の定義を AI の経路で push すると、GitHub が断った（G2）。g
 | 分け方 | 中身 |
 |---|---|
 | ソリューションが守る | 開発用の VM からは、CI の定義を push できない。main には PR を通してしか入らない |
-| 初期値として渡す | AI への指示、skill、CI の見本 |
+| 初期値として渡す | AI への指示、skill、CI の定義の例 |
 | プロジェクトが決める | CI で確かめる中身、PR に書く項目、人が見る範囲 |
 
 - **指示だけにしない理由:** 指示は守られないことがある。段階 4 では、Codex が依存とテストを書き換えて合格にした。
@@ -67,21 +67,21 @@ Claude Code の文書は、毎回要る事実と決まりを `CLAUDE.md` に、�
 | `measure`、`finish-milestone` | このリポジトリで作業する AI | `.claude/skills/`。VM には写さない |
 
 - **`.claude/skills/` と `.agents/skills/` に置かない:** この名前のフォルダーは、AI が自動で探す。
-- **見本に `CLAUDE.md` と `AGENTS.md` の名前を使わない:** 下のフォルダーにあっても、近くのファイルを開いた AI が指示として読む。見本は `CLAUDE.template.md` のように名付け、展開するときに名前を変える。
-- **CI の見本:** GitHub は、リポジトリの直下の `.github/workflows/` だけを動かす。skill の中に置いた見本は動かない。
+- **例のファイルに `CLAUDE.md` と `AGENTS.md` の名前を使わない:** 下のフォルダーにあっても、近くのファイルを開いた AI が指示として読む。例のファイルは `CLAUDE.template.md` のように名付け、展開するときに名前を変える。
+- **CI の定義の例:** GitHub は、リポジトリの直下の `.github/workflows/` だけを動かす。skill の中に置いた例は動かない。
 
-### 3-3. `.github` の初期値は、skill に見本を含めて展開する
-skill のフォルダーには、手順のほかにファイルを置ける。`setup-checks` に CI の見本を含め、プロジェクトに合わせて直してから展開する。
+### 3-3. `.github` の初期値は、skill に例を含めて展開する
+skill のフォルダーには、手順のほかにファイルを置ける。`setup-checks` に CI の定義の例を含め、プロジェクトに合わせて直してから展開する。
 
 1. AI が、言語、テストの命令、今ある `.github` と指示のファイルを調べる。すでにあるファイルは上書きしない。
-2. AI が、見本を元に `AGENTS.md`、`CLAUDE.md`、期待する動きの例、CI の定義を作る。
+2. AI が、例のファイルを元に `AGENTS.md`、`CLAUDE.md`、期待する動きの例、CI の定義を作る。
 3. CI の定義のほかは、AI が PR にする。
 4. CI の定義は push できないので、AI が内容と、GitHub の新しいファイルの画面へのリンクを示す。人が内容を見て置く。
 5. 人が、CI の合格を取り込みの条件にする。
 
 **plugin にはしない:** plugin にするには配布元の管理が要り、Codex では plugin を切ってある。管理者の skill なら、今の起動処理でファイルを置くだけで済む。この環境の外でも使いたくなったら、段階 9 で plugin を検討する。
 
-### 3-4. CI の見本は、結果を人が読める表にする
+### 3-4. CI の定義の例は、結果を人が読める表にする
 - **動かすもの:** 期待する動きの例と、プロジェクトのテスト。命令は CI の定義に直接書く。
 - **見せるもの:** 例ごとの合否の表と、変わった例とテストの一覧。CI の結果のページに出す。
 - **権限:** 読み取りだけにし、秘密を渡さない。使う Action は commit の SHA で固定する。
@@ -153,7 +153,7 @@ G7 の欠陥は、依頼と違う動き、おかしな値でのエラー、日�
 
 ## 出典
 Claude Code の仕様は版で変わる。取得日は 2026-12-26。
-- [Extend Claude with skills](https://code.claude.com/docs/en/skills)（Anthropic）: skill の置き場所、見本のファイル、サンドボックスでの制限。
+- [Extend Claude with skills](https://code.claude.com/docs/en/skills)（Anthropic）: skill の置き場所、例のファイル、サンドボックスでの制限。
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory)（Anthropic）: `CLAUDE.md` と skill の使い分け、`AGENTS.md` の読み方。
 - [Build skills](https://developers.openai.com/codex/skills) と [Custom instructions with AGENTS.md](https://developers.openai.com/codex/guides/agents-md)（OpenAI）: Codex の skill と指示の置き場所。
 - [GitHub MCP Server](https://github.com/github/github-mcp-server)（GitHub）: 足すツールでできること。

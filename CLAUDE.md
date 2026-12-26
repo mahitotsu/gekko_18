@@ -33,7 +33,7 @@ AI を安全に使わせる隔離開発環境を、AWS 上で段階的に作っ�
 ## つまずきやすい点
 - AWS の環境は `step5/infra` からだけ更新する。step1〜4 からデプロイすると、同じ名前のスタックを上書きする。
 - `step5/infra/vm/` の変更は、`Gekko18Network` をデプロイした後に起動した VM から効く。AMI の作り直しは、`bake.sh` を変えたときだけ要る。
-- 開発者に渡す skill は `step5/infra/vm/skills/` に置く。`.claude/skills/` に置くと、このリポジトリの AI が自分への指示として読む。見本にも `CLAUDE.md` や `AGENTS.md` の名前を使わない。
+- 開発者に渡す skill は `step5/infra/vm/skills/` に置く。`.claude/skills/` に置くと、このリポジトリの AI が自分への指示として読む。渡す例のファイルにも `CLAUDE.md` や `AGENTS.md` の名前を使わない。
 - 新しいモデルは、設定する前に、このアカウントで 1 回呼んで確かめる。契約済みでも呼べないことがある。
 
 ## 作り方
