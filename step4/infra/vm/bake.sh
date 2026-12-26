@@ -13,8 +13,8 @@ dnf install -y nginx amazon-efs-utils git iptables-nft shadow-utils fuse-overlay
   dnf install -y nginx amazon-efs-utils git iptables-nft shadow-utils
 # mise が入れる Node.js 26 以降が使うライブラリ
 dnf install -y libatomic
-# Codex がコマンドを閉じ込めるサンドボックスに使う
-dnf install -y bubblewrap
+# Codex と Claude Code が、コマンドを閉じ込めるサンドボックスに使う。socat は Claude Code だけが使う
+dnf install -y bubblewrap socat
 
 # ---- OS ユーザー（4-11）: dev は sudo なし、tokenproxy はログインなし。dev の名前は、起動時に利用者名に変える（bootstrap.sh）
 getent group dev >/dev/null || groupadd -g 2000 dev

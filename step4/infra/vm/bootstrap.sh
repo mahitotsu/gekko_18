@@ -54,7 +54,9 @@ BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
   echo npm_config_audit=false
 } > /etc/gekko/proxy.env
 chmod 644 /etc/gekko/proxy.env /etc/gekko/admin-proxy.env
-echo 'set -a; . /etc/gekko/proxy.env; set +a' > /etc/profile.d/gekko-proxy.sh
+# すでに proxy が決まっていれば変えない。Claude Code はサンドボックスの中で自分の proxy を設定するが、bash はその中でも
+# このファイルを読むことがある（SHLVL が小さく標準入力がソケットのとき）。上書きすると、中から外へ出られなくなる
+echo '[ -n "${HTTPS_PROXY:-}" ] || { set -a; . /etc/gekko/proxy.env; set +a; }' > /etc/profile.d/gekko-proxy.sh
 set -a; . /etc/gekko/admin-proxy.env; set +a
 # proxy は VM と並んで起動する。10 分待っても応えなければ、使えない VM を残さずに終了する
 squid_up() { timeout 2 bash -c "exec 3<>/dev/tcp/${GEKKO_PROXY/://}" 2>/dev/null; }
@@ -163,6 +165,8 @@ install -m 644 $VM/ai-instructions.md /etc/claude-code/CLAUDE.md
 { python3 -c 'import json, sys; print("developer_instructions =", json.dumps(open(sys.argv[1]).read(), ensure_ascii=False))' $VM/ai-instructions.md
   cat $VM/codex/managed_config.toml; } > /etc/codex/managed_config.toml
 chmod 644 /etc/codex/managed_config.toml
+# 両方の AI のサンドボックスに書き込みを許す場所（codex/requirements.toml と claude/managed-settings.json）。先に作っておく
+sudo -u "$GEKKO_USER" mkdir -p /home/dev/.local/share/mise /home/dev/.local/state/mise /home/dev/.cache /home/dev/.npm
 # 利用の可視化（C48）: 開発者の名前を OTel の resource 属性に足す。値は AI が偽れるので、指標にだけ使う（C49）
 OTEL_ATTRS="user.id=$GEKKO_USER,user.email=$GEKKO_USER@example.com,team.id=gekko18,department=poc,environment=poc"
 python3 - "$OTEL_ATTRS" $VM/claude/managed-settings.json <<'PY' > /etc/claude-code/managed-settings.json
@@ -213,6 +217,12 @@ systemctl daemon-reload
 systemctl enable --now nginx gekko-tokenproxy gekko-code-server
 ts services
 
+# ---- 作業領域のリポジトリのランタイムを、裏で入れる。本人が「開く」の横で選び、Web function がタグに書く。タグを読めなければ入れない。
+# 入るまでは python3 で OS の版が動くので、残りの準備（Docker など）を待たずに始める
+if [ "$(instance_tag gekko-runtimes || true)" = on ]; then
+  systemctl start --no-block gekko-runtimes
+fi
+
 # ---- CloudWatch agent: Claude Code と Codex の OTel のメトリクスを 127.0.0.1:4318 で受け、インスタンスロールで署名して送る（C48）
 # 可視化だけに使うので、失敗しても起動処理は続ける
 if [ -x /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl ]; then
@@ -245,11 +255,6 @@ sudo -iu "$GEKKO_USER" env XDG_RUNTIME_DIR=/run/user/2000 DBUS_SESSION_BUS_ADDRE
 ts docker
 if aws s3 ls "s3://$GEKKO_BUCKET/artifacts/test-image.tar" >/dev/null 2>&1; then
   retry aws s3 cp --only-show-errors "s3://$GEKKO_BUCKET/artifacts/test-image.tar" /tmp/test-image.tar && install -o 2000 -g 2000 -m 644 /tmp/test-image.tar /home/dev/test-image.tar
-fi
-
-# ---- 作業領域のリポジトリのランタイムを、裏で入れる。本人が「開く」の横で選び、Web function がタグに書く。タグを読めなければ入れない
-if [ "$(instance_tag gekko-runtimes || true)" = on ]; then
-  systemctl start --no-block gekko-runtimes
 fi
 
 rm -f /tmp/test-image.tar

@@ -3,7 +3,29 @@ model_provider = "gekko"
 allowed_model_providers = ["gekko"]
 model_catalog_json = "/etc/codex/models.json"   # 選べるモデルを 1 つにする
 allowed_web_search_modes = []   # disabled だけになる
-allowed_sandbox_modes = ["read-only", "workspace-write"]
+default_permissions = "gekko"
+
+# コマンドを閉じ込めるサンドボックスの型。Codex に組み込みの :workspace は通信を許さない。取得に失敗した AI が、
+# 依存やテストを書き換えて済ませたことがあるので、選べなくする。
+# gekko は、:workspace に、通信と、ランタイムとライブラリの置き場への書き込みを足したもの。サンドボックスを外す型は選べない。
+# 外への通信の守りは、VM の外の Squid である。Claude Code のサンドボックスも同じ範囲にする（claude/managed-settings.json）。
+# sandbox_mode と sandbox_workspace_write は使わない。拡張機能が型の名前で頼むので、効かない
+[allowed_permission_profiles]
+":read-only" = true
+gekko = true
+
+[permissions.gekko]
+description = "Work in the project, download through the egress proxy"
+extends = ":workspace"
+
+[permissions.gekko.network]
+enabled = true
+
+[permissions.gekko.filesystem]
+"/home/dev/.local/share/mise" = "write"
+"/home/dev/.local/state/mise" = "write"
+"/home/dev/.cache" = "write"
+"/home/dev/.npm" = "write"
 
 # LLM の送り先。ここに定義すると、利用者は base_url も変えられない
 [model_providers.gekko]

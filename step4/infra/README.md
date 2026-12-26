@@ -236,6 +236,12 @@ Squid は、この App のトークンで、許可したリポジトリに push 
 - **「not in the lockfile」と出る:** `mise.toml` だけを直した状態である。`mise lock` を実行してから入れる。
 - **ほかのランタイムを足す:** 配布元を `proxy/squid.conf` か `lib/egress.ts` に足し、`vm/ai-instructions.md` を直してデプロイする。proxy と VM は、次の起動から変わる。
 
+**AI のサンドボックス**
+- **承認が急に増えた:** Claude Code や Codex の版を上げた後なら、サンドボックスの設定が効いているかを見る。Claude Code は `/sandbox` で確かめる。`socat` か `bubblewrap` がないと、サンドボックスは始まらない。
+- **書き込みが「Read-only file system」で止まる:** 作業領域の外に書こうとしている。広げるときは、`vm/codex/requirements.toml` と `vm/claude/managed-settings.json` をそろえて直す。
+- **Claude Code が「Could not resolve proxy」で止まる:** サンドボックスの proxy の環境変数が、シェルの設定で上書きされている。`/etc/profile.d/` や `~/.bashrc` で `HTTPS_PROXY` を無条件に設定していないかを見る。
+- **試し方:** `sudo` から始めたシェルだけで確かめない。拡張機能とは `SHLVL` が違い、読まれる設定が変わる。`gekko-code-server` のプロセスの環境変数でも試す。
+
 **AMI とモデル**
 - **VM の AMI がない:** `/imagebuilder/gekko18/vm-ami` がないと、起動テンプレートが AMI を決められない。パイプラインを動かすか、`-c gekko:vmImage=plain` で Amazon Linux 2023 のまま起動する（起動処理が `bake.sh` も動かすので遅い）。ソフトの版を上げたときも、パイプラインを動かす。
 - **ソフトの版を上げる:** `scripts/stage-artifacts.sh` の版（Codex は SHA-256 も）を替えて実行し、パイプラインを動かす。AMI の作成が「Copilot のセットアップのコマンドが見つからない」で失敗したら、`vm/code-server/disable-copilot-setup.py` の型を新しい版に合わせる。Codex を上げたら、`python3 -m unittest discover -s tests` のほかに、D20 と D22 を試す。
