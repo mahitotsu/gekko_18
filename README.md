@@ -7,7 +7,7 @@
 - **何を実現するか:** [docs/concept.md](docs/concept.md) に、求める環境の要件と、実現しないことを書く。次の段階で何を作るかを選ぶときに読む。
 - **どう統制するか:** [docs/principles.md](docs/principles.md) に、AI の操作を「止める」「任せる」「記録する」に分ける原則を書く。設計で個々の操作の扱いを決めるときに読む。
 - **どこへ向かうか:** [docs/roadmap.md](docs/roadmap.md) に、別のアカウントに配布できるまでの段階を書く。次に何を作るかを決めるときに読む。
-- **今の段階:** 段階 4 の山 1（ランタイム）、山 2（エディターの画面の守り）、山 3（個人の設定）を測り終えた。Node.js と Python は、リポジトリに書いた版が、共通のイメージのまま入る。Claude Code と Codex は、サンドボックスの中でテストまで進める。Codex は、始めに承認を求める回がある。シェルとエディターの設定と AI の会話は、VM を替えても残る。エディターで AI の文書を見ても、外部の画像などは読み込まない。要件の確かめ残しも確かめ、段階 4 を測り終えた。main のルールを開発者が外せないことだけは、操作では未確認である。次は [ロードマップ](docs/roadmap.md) の段階 5 に進む。
+- **今の段階:** 段階 4 まで測り終え、安全に使える環境が手に入った（[結果](step4/docs/poc-results.md)）。main のルールを開発者が外せないことだけは、操作では未確認である。段階 5 を始め、AI に任せた開発を 2 周回して、人が PR だけで採否を決められるかを確かめる（[検証計画](step5/docs/poc-plan.md)）。段階 5 は、まだ測っていない。
 
 ## 段階
 | 段階 | 範囲 | 状態 | 文書 |
@@ -16,8 +16,9 @@
 | step2 | すぐ使い始められる入口。ランディングページ、VM の動的な起動、起動の待ちの短縮、Codex | PoC を測り終えた | [設計書](step2/docs/blueprint.md)、[検証計画](step2/docs/poc-plan.md)、[結果](step2/docs/poc-results.md)、[CDK](step2/infra/README.md) |
 | step3 | 外への出口の制限と、git の認証情報の切り離し。その前に、入口の部品を減らし、開発者を動的に登録できるようにする | PoC を測り終えた | [設計書](step3/docs/blueprint.md)、[検証計画](step3/docs/poc-plan.md)、[結果](step3/docs/poc-results.md)、[検討材料](step3/docs/options.md)、[CDK](step3/infra/README.md) |
 | step4 | 安全に使える環境を仕上げる。ランタイムの版をリポジトリで決め、AI のコマンドをサンドボックスで動かし、個人の設定と AI の会話を残し、エディターの画面からの漏れを防ぐ | PoC を測り終えた | [設計書](step4/docs/blueprint.md)、[検証計画](step4/docs/poc-plan.md)、[結果](step4/docs/poc-results.md)、[CDK](step4/infra/README.md) |
+| step5 | AI に任せた開発の 1 周。依頼から取り込みまでを実際に行い、PR だけで採否を決められるように、テンプレート、CI、AI の道具を補う | 進行中 | [検証計画](step5/docs/poc-plan.md) |
 
-段階 5 から先は案で、[ロードマップ](docs/roadmap.md) にある。
+段階 6 から先は案で、[ロードマップ](docs/roadmap.md) にある。
 
 ## フォルダ
 - `docs/`: 段階をまたぐ文書。
