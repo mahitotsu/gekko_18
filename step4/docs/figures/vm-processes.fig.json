@@ -1,0 +1,38 @@
+{
+  "kind": "grid",
+  "title": "VM の中で動くプロセスと、動かす OS のユーザー",
+  "desc": "EC2 は 2 種類で、開発者 1 人に 1 台の VM と、全員で共有する 1 台の proxy である。proxy の nginx と Squid は同じ EC2 で動く。VM の中のプロセスは、4 つの OS のユーザーに分かれる。入口の nginx が、画面の通信を code-server に、サインインの確認をトークンプロキシに渡す。code-server、Claude Code と Codex、それらが動かすコマンドとコンテナは、開発者のユーザーで動く。AgentCore Gateway のトークンは、別のユーザーのトークンプロキシだけが持つ。CloudWatch agent と SSM Agent は root で動く。外へ出る通信は、コマンドの分は Squid の AI 用の入口を、トークンプロキシと root の分は管理用の入口を通る。",
+  "lanes": { "dir": "horizontal", "items": [{ "label": "proxy の EC2" }, { "label": "開発者の VM", "span": 4 }, { "label": "proxy の EC2" }] },
+  "nodes": [
+    { "id": "pn", "row": 0, "col": 1, "lines": ["proxy の nginx", "ブラウザからの通信"] },
+    { "id": "ng", "row": 1, "col": 1, "lines": ["入口の nginx", "nginx ユーザー"], "cls": "k2" },
+    { "id": "ssm", "row": 2, "col": 0, "lines": ["SSM Agent", "管理者が入る"], "cls": "k2" },
+    { "id": "cs", "row": 2, "col": 1, "lines": ["code-server", "エディターと端末"], "cls": "k1" },
+    { "id": "cw", "row": 3, "col": 0, "lines": ["CloudWatch agent", "利用状況を送る"], "cls": "k2" },
+    { "id": "ai", "row": 3, "col": 1, "lines": ["Claude Code と Codex", "拡張機能か CLI"], "cls": "k1" },
+    { "id": "tp", "row": 3, "col": 2, "lines": ["トークンプロキシ", "tokenproxy ユーザー"], "cls": "k2" },
+    { "id": "cmd", "row": 4, "col": 1, "lines": ["コマンドとコンテナ", "git、npm、mise、Docker"], "cls": "k1" },
+    { "id": "sq", "row": 5, "col": 0, "colSpan": 3, "lines": ["proxy の Squid", "AI 用と管理用で入口が違う"] }
+  ],
+  "edges": [
+    { "from": "pn", "to": "ng", "label": "届ける" },
+    { "from": "ng", "to": "cs", "label": "画面" },
+    { "from": "ng", "to": "tp", "label": "サインインの確認" },
+    { "from": "cs", "to": "ai", "label": "起動する" },
+    { "from": "ai", "to": "tp", "label": "推論と MCP" },
+    { "from": "ai", "to": "cw", "label": "利用状況" },
+    { "from": "ai", "to": "cmd", "label": "動かす" },
+    { "from": "cmd", "to": "sq", "label": "AI 用の入口" },
+    { "from": "tp", "to": "sq", "label": "管理用の入口" },
+    { "from": "cw", "to": "sq", "label": "管理用の入口" }
+  ],
+  "groups": [
+    { "label": "root ユーザー", "nodes": ["ssm", "cw"] },
+    { "label": "開発者ユーザー", "nodes": ["cs", "ai", "cmd"] }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "AI と同じユーザー" },
+    { "cls": "k2", "name": "AI とは別のユーザー" }
+  ],
+  "note": "帯は EC2。開発者の VM は 1 人に 1 台、proxy は全員で 1 台（上と下の帯は同じ EC2）。SSM Agent も管理用の入口を通る。"
+}

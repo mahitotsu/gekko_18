@@ -1,0 +1,34 @@
+{
+  "kind": "grid",
+  "title": "AI の操作が通る守りの層",
+  "desc": "AI が動かすコマンドは、VM の中のサンドボックスに入り、書き込み先を絞られる。Docker のコンテナはサンドボックスの外で動くので、サンドボックスは誤りを防ぐ層で、守りの境目ではない。境目は、開発者ごとの VM と、VM の外の Squid である。コマンドの通信も、コンテナの通信も、推論と MCP も、Squid を通らないと外へ出られない。その先で、GitHub のルールが main を、AgentCore Gateway が使えるツールを守る。",
+  "nodes": [
+    { "id": "ai", "row": 0, "col": 1, "lines": ["Claude Code と Codex", "信頼しない"] },
+    { "id": "docker", "row": 1, "col": 0, "lines": ["Docker のコンテナ", "サンドボックスの外"] },
+    { "id": "sandbox", "row": 1, "col": 1, "lines": ["AI のサンドボックス", "誤った書き込みを防ぐ"], "cls": "k1" },
+    { "id": "token", "row": 1, "col": 2, "lines": ["トークンプロキシ", "トークンを AI に見せない"], "cls": "k2" },
+    { "id": "squid", "row": 2, "col": 0, "colSpan": 3, "lines": ["Squid（VM の外）", "宛先、操作、リポジトリを絞る"], "cls": "k2" },
+    { "id": "registry", "row": 3, "col": 0, "lines": ["npm、PyPI など", "取得だけ"] },
+    { "id": "github", "row": 3, "col": 1, "lines": ["GitHub のルール", "main へは PR だけ"], "cls": "k2" },
+    { "id": "gateway", "row": 3, "col": 2, "lines": ["AgentCore Gateway", "使えるツールを絞る"], "cls": "k2" }
+  ],
+  "edges": [
+    { "from": "ai", "to": "sandbox", "label": "コマンド" },
+    { "from": "ai", "to": "token", "label": "推論と MCP" },
+    { "from": "sandbox", "to": "docker", "label": "docker" },
+    { "from": "docker", "to": "squid", "label": "通信" },
+    { "from": "sandbox", "to": "squid", "label": "通信" },
+    { "from": "token", "to": "squid", "label": "管理用の入口" },
+    { "from": "squid", "to": "registry", "label": "ダウンロード" },
+    { "from": "squid", "to": "github", "label": "clone と push" },
+    { "from": "squid", "to": "gateway", "label": "推論と MCP" }
+  ],
+  "groups": [
+    { "label": "開発者ごとの VM（守りの境目）", "nodes": ["ai", "docker", "sandbox", "token"] }
+  ],
+  "legend": [
+    { "cls": "k1", "name": "誤りを防ぐ層（守りには数えない）" },
+    { "cls": "k2", "name": "守りとして数える層" }
+  ],
+  "note": "VM からインターネットへの直接の経路はない。S3 と EFS への専用の経路は省いた。"
+}
