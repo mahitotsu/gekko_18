@@ -15,7 +15,7 @@
 | step2 | すぐ使い始められる入口。ランディングページ、VM の動的な起動、起動の待ちの短縮、Codex | PoC を測り終えた | [設計書](step2/docs/blueprint.md)、[検証計画](step2/docs/poc-plan.md)、[結果](step2/docs/poc-results.md)、[CDK](step2/infra/README.md) |
 | step3 | 外への出口の制限と、git の認証情報の切り離し。その前に、入口の部品を減らし、開発者を動的に登録できるようにする | PoC を測り終えた | [設計書](step3/docs/blueprint.md)、[検証計画](step3/docs/poc-plan.md)、[結果](step3/docs/poc-results.md)、[検討材料](step3/docs/options.md)、[CDK](step3/infra/README.md) |
 | step4 | 安全に使える環境を仕上げる。ランタイムの版をリポジトリで決め、AI のコマンドをサンドボックスで動かし、個人の設定と AI の会話を残し、エディターの画面からの漏れを防ぐ | PoC を測り終えた | [設計書](step4/docs/blueprint.md)、[検証計画](step4/docs/poc-plan.md)、[結果](step4/docs/poc-results.md)、[CDK](step4/infra/README.md) |
-| step5 | AI に任せた開発の 1 周。作った AI 以外が動かして確かめ、人は結果を見て採用を決める。そのための指示、skill、CI の見本を、初期値として作る | 進行中 | [検証計画](step5/docs/poc-plan.md) |
+| step5 | AI に任せた開発の 1 周。作った AI 以外が動かして確かめ、人は結果を見て採用を決める。そのための指示、skill、CI の見本を、初期値として作る | 進行中。1 周目を測り終えた | [検証計画](step5/docs/poc-plan.md)、[結果](step5/docs/poc-results.md) |
 
 段階 6 から先は案で、[ロードマップ](docs/roadmap.md) にある。
 
