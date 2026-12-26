@@ -1,0 +1,59 @@
+# Codex で利用者が変えられない制限（root の所有）。managed_config.toml は初期値で、使っている間に変えられるので、ここで固定する
+model_provider = "gekko"
+allowed_model_providers = ["gekko"]
+model_catalog_json = "/etc/codex/models.json"   # 選べるモデルを 1 つにする
+allowed_web_search_modes = []   # disabled だけになる
+default_permissions = "gekko"
+
+# コマンドを閉じ込めるサンドボックスの型。Codex に組み込みの :workspace は通信を許さない。取得に失敗した AI が、
+# 依存やテストを書き換えて済ませたことがあるので、選べなくする。
+# gekko は、:workspace に、通信と、ランタイムとライブラリの置き場への書き込みを足したもの。サンドボックスを外す型は選べない。
+# 外への通信の守りは、VM の外の Squid である。Claude Code のサンドボックスも同じ範囲にする（claude/managed-settings.json）。
+# sandbox_mode と sandbox_workspace_write は使わない。拡張機能が型の名前で頼むので、効かない
+[allowed_permission_profiles]
+":read-only" = true
+gekko = true
+
+[permissions.gekko]
+description = "Work in the project, download through the egress proxy"
+extends = ":workspace"
+
+[permissions.gekko.network]
+enabled = true
+
+[permissions.gekko.filesystem]
+"/home/dev/.local/share/mise" = "write"
+"/home/dev/.local/state/mise" = "write"
+"/home/dev/.cache" = "write"
+"/home/dev/.npm" = "write"
+
+# LLM の送り先。ここに定義すると、利用者は base_url も変えられない
+[model_providers.gekko]
+name = "gekko18 inference gateway"
+base_url = "http://127.0.0.1:4259/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+
+# 版を固定していないものを、Codex が自分で取り込まないようにする（プラグイン集、ChatGPT のアプリ、自分自身の更新）
+[features]
+plugins = false
+remote_plugin = false
+plugin_sharing = false
+apps = false
+skill_mcp_dependency_install = false
+daemon_auto_start = false
+daemon_updates = false
+in_app_updates = false
+
+# MCP サーバーは、MCP 用 Gateway だけ
+[mcp_servers.gekko]
+identity = { url = "http://127.0.0.1:4260/mcp" }
+
+# 利用の可視化（C48）: Claude Code と同じく、メトリクスだけを CloudWatch agent に送る。会話の中身は送らない。
+# 開発者の属性は、環境変数 OTEL_RESOURCE_ATTRIBUTES で渡す（bootstrap.sh が code-server.env に書く。端末と拡張機能が受け継ぐ）
+[otel]
+log_user_prompt = false
+exporter = "none"
+trace_exporter = "none"
+metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:4318/v1/metrics", protocol = "binary" } }

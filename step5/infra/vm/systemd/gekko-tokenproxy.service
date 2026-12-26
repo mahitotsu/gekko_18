@@ -1,0 +1,17 @@
+[Unit]
+Description=gekko18 token proxy (sign-in, owner check by sub, and the Cognito token on the way to the gateways)
+After=network-online.target
+[Service]
+User=tokenproxy
+Group=tokenproxy
+# Gateway と Cognito へは、管理用の Squid を通る。AI のユーザーは、この道を使えない
+EnvironmentFile=/etc/gekko/admin-proxy.env
+ExecStart=/usr/bin/python3 /usr/local/lib/gekko/tokenproxy.py
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/etc/tokenproxy
+[Install]
+WantedBy=multi-user.target

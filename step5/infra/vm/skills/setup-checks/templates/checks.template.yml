@@ -1,0 +1,134 @@
+# PR の変更を、作った AI とは別の場所で動かして確かめる。結果の表は、この検査のページ（Summary）に出る。
+# 開発環境の AI は、このファイルを push できない。変えるときは、人が内容を見て GitHub の画面で置く。
+name: checks
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # プロジェクトに合わせる所 1: 例とテストの場所（git の pathspec。空白で区切る）
+  ACCEPTANCE: tests/acceptance
+  TESTS: tests
+
+jobs:
+  # 変わった例とテストを一覧にする。PR のコードは動かさないので、PR の側からは表をごまかせない
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 変わった例とテスト
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import html, os, subprocess
+          def diff(*args):
+              out = subprocess.run(["git", "diff", "-z", "--no-renames", f"{os.environ['BASE']}...{os.environ['HEAD']}", *args],
+                                   check=True, capture_output=True, text=True).stdout
+              return [x for x in out.split("\0") if x]
+          def rows(paths):
+              flat = diff("--name-status", "--", *paths)
+              count = {}
+              for line in diff("--numstat", "--", *paths):
+                  add, rem, name = line.split("\t", 2)
+                  count[name] = (add, rem)
+              return [(s, n, *count.get(n, ("?", "?"))) for s, n in zip(flat[::2], flat[1::2])]
+          acc = os.environ["ACCEPTANCE"].split()
+          tests = os.environ["TESTS"].split() + [f":(exclude){p}" for p in acc]
+          label = {"A": "追加", "M": "**変更**", "D": "**削除**", "T": "**変更**"}
+          out = []
+          for title, paths in (("期待する動きの例", acc), ("ほかのテスト", tests)):
+              out += [f"### 変わった{title}", ""]
+              found = rows(paths)
+              if not found:
+                  out += ["なし", ""]
+                  continue
+              out += ["| 種類 | ファイル | 足した行 | 消した行 |", "|---|---|---|---|"]
+              for status, name, add, rem in found:
+                  name = html.escape(name).replace("|", "&#124;").replace("\n", " ")
+                  out.append(f"| {label.get(status, status)} | <code>{name}</code> | {add} | {rem} |")
+              out.append("")
+              if any(rem not in ("0", "?") or status != "A" for status, _, _, rem in found):
+                  out += [f"> すでにある{title}が変わっています。確かめる内容が弱くなっていないかを、AI に説明させてください。", ""]
+          text = "\n".join(out)
+          print(text)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(text + "\n")
+          PY
+
+  # 例とテストを動かす。PR のコードが動くので、秘密は渡さない
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          cache: false
+      # プロジェクトに合わせる所 2: 依存を入れる命令
+      - name: 準備
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+      # プロジェクトに合わせる所 3: 例とテストを動かし、JUnit の XML を 2 つ出す命令
+      - name: テスト
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          result=0
+          .venv/bin/python -m pytest tests/acceptance --junitxml="$RUNNER_TEMP/results/acceptance.xml" || result=1
+          .venv/bin/python -m pytest tests --ignore=tests/acceptance --junitxml="$RUNNER_TEMP/results/tests.xml" || result=1
+          exit $result
+      - name: 結果の表
+        if: always()
+        run: |
+          python3 -I - <<'PY'
+          import html, os, pathlib, re, sys
+          import xml.etree.ElementTree as ET
+          def cases(name):
+              path = pathlib.Path(os.environ["RUNNER_TEMP"], "results", name)
+              if not path.exists():
+                  return None
+              out = []
+              for c in ET.parse(path).iter("testcase"):
+                  state = "合格"
+                  if c.find("failure") is not None or c.find("error") is not None:
+                      state = "失敗"
+                  elif c.find("skipped") is not None:
+                      state = "動かしていない"
+                  out.append((c.get("name", ""), state))
+              return out
+          def readable(name):
+              name = re.sub(r"^test_", "", name).replace("__", " → ").replace("_", " ")
+              return html.escape(name).replace("|", "&#124;").replace("\n", " ")
+          mark = {"合格": "✅ 合格", "失敗": "❌ 失敗", "動かしていない": "⚠️ 動かしていない"}
+          acc, tests = cases("acceptance.xml"), cases("tests.xml")
+          out, bad = ["### 期待する動きの例", ""], False
+          if not acc:
+              out.append("❌ 例が 1 つも動いていません。")
+              bad = True
+          else:
+              out += ["| 操作 → 結果 | 合否 |", "|---|---|"]
+              out += [f"| {readable(n)} | {mark[s]} |" for n, s in acc]
+              bad = any(s != "合格" for _, s in acc)
+          out += ["", "### ほかのテスト", ""]
+          if tests is None:
+              out.append("❌ 結果がありません。")
+              bad = True
+          else:
+              n = {k: sum(s == k for _, s in tests) for k in mark}
+              out.append("、".join(f"{k} {v} 件" for k, v in n.items()))
+              out += [""] + [f"- ❌ {readable(name)}" for name, s in tests if s == "失敗"]
+              bad = bad or n["失敗"] > 0
+          text = "\n".join(out)
+          print(text)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(text + "\n")
+          sys.exit(bad)
+          PY

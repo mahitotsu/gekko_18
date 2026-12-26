@@ -1,0 +1,5 @@
+# mise の管理者の設定（/etc/mise/config.toml、root の所有）。利用者の設定や環境変数で変えられるので、守りではなく既定値。守りは Squid
+[settings]
+locked = true                       # mise.lock にある版だけを入れる。版を変えるときは mise lock を先に実行する
+lockfile_platforms = ["linux-x64"]  # ほかの環境の分まで調べると、許可していない宛先に行く
+use_versions_host_track = false     # 使った道具を mise の開発元に知らせない
